@@ -1,6 +1,7 @@
 # POWERPLAY Workshop — notes for future sessions
 
-Static site, no build step: `index.html` (website), `app.html` (generated from it by `/tmp/gen_app.py`),
+Static site, no build step: `index.html` (website), `app.html` (generated from it by `/tmp/gen_app.py` —
+that script is not kept in the workspace, so edit `index.html` and `app.html` together and keep them identical),
 `assets/*.js`, `assets/styles.css`, real games under `games/<id>/`, three.js vendored in `assets/vendor/`.
 
 ## The Architect's AI
