@@ -25,11 +25,20 @@
     return db;
   }
 
+  let warnedFull = false;
+
   function save() {
     try {
       localStorage.setItem(KEY, JSON.stringify(db));
+      return true;
     } catch (err) {
-      /* full storage: the chat still works for this session */
+      /* Full storage (usually heavy photo attachments): the chat still works this session. */
+      if (!warnedFull) {
+        warnedFull = true;
+        const app = window.PowerplayApp;
+        if (app && app.toast) app.toast("Browser storage is full — the newest files stay only until you close this tab.", "err");
+      }
+      return false;
     }
   }
 
@@ -100,7 +109,7 @@
   }
 
   /* Called for every bubble; the greeting is not recorded because it has no session yet. */
-  function record(role, text) {
+  function record(role, text, attachments) {
     adopt();
     const owner = ownerId();
     let chat = currentSession();
@@ -108,8 +117,19 @@
       if (role !== "me") return;
       chat = create(owner);
     }
-    chat.messages.push({ role, text: String(text || "") });
-    if (role === "me" && (chat.title === "New chat" || !chat.title)) chat.title = titleFor(text);
+    const files = Array.isArray(attachments) ? attachments.filter((a) => a && a.url) : [];
+    const message = { role, text: String(text || "") };
+    if (files.length) message.attachments = files.map((a) => ({
+      name: String(a.name || "file"),
+      type: String(a.type || ""),
+      size: Number(a.size) || 0,
+      isImage: !!a.isImage,
+      url: String(a.url),
+    }));
+    chat.messages.push(message);
+    if (role === "me" && (chat.title === "New chat" || !chat.title)) {
+      chat.title = titleFor(text || (files[0] && files[0].name) || "");
+    }
     chat.updatedAt = Date.now();
     save();
     render();
@@ -190,7 +210,21 @@
         updatedAt: Number(row.updatedAt) || Date.now(),
         messages: row.messages
           .filter((m) => m && (m.role === "me" || m.role === "ai") && typeof m.text === "string")
-          .map((m) => ({ role: m.role, text: m.text })),
+          .map((m) => {
+            const out = { role: m.role, text: m.text };
+            if (Array.isArray(m.attachments) && m.attachments.length) {
+              out.attachments = m.attachments
+                .filter((a) => a && typeof a.url === "string")
+                .map((a) => ({
+                  name: String(a.name || "file"),
+                  type: String(a.type || ""),
+                  size: Number(a.size) || 0,
+                  isImage: !!a.isImage,
+                  url: a.url,
+                }));
+            }
+            return out;
+          }),
         plan: row.plan || null,
       });
       added++;

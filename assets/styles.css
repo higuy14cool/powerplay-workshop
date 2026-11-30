@@ -115,6 +115,22 @@ img{max-width:100%}
 .btn-tiny{padding:5px 10px;font-size:11.5px;border-radius:7px}
 .btn-send{width:44px;height:44px;padding:0;border-radius:12px;flex-shrink:0}
 .btn-send svg{width:20px;height:20px}
+.btn-attach{width:40px;height:40px;padding:0;border-radius:12px;flex-shrink:0;border:1px solid var(--line-strong);background:rgba(255,255,255,.05);color:#cfe0ff;margin-bottom:2px;display:grid;place-items:center}
+.btn-attach:hover{background:rgba(255,255,255,.1);color:#fff}
+.btn-attach svg{width:20px;height:20px}
+.attach-strip{display:flex;flex-wrap:wrap;gap:8px;margin:0 12px 8px}
+.attach-strip[hidden]{display:none}
+.attach-chip{display:flex;align-items:center;gap:8px;max-width:220px;padding:6px 8px;border:1px solid var(--line-strong);border-radius:10px;background:rgba(255,255,255,.04);font-size:11.5px;color:var(--muted)}
+.attach-chip img{width:34px;height:34px;object-fit:cover;border-radius:6px;flex-shrink:0}
+.attach-chip .attach-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:6px;background:rgba(184,255,61,.12);color:#d7ff9c;font-size:15px;flex-shrink:0}
+.attach-chip span.nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attach-chip button{border:0;background:none;color:var(--muted-2);font-size:15px;line-height:1;cursor:pointer;padding:2px 4px}
+.attach-chip button:hover{color:#fff}
+.bubble .msg-attach{display:block;margin-top:8px}
+.bubble .msg-attach img{max-width:100%;width:auto;max-height:240px;border-radius:10px;border:1px solid var(--line);display:block}
+.bubble a.file-chip{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-top:6px;border:1px solid var(--line-strong);border-radius:10px;background:rgba(255,255,255,.05);color:#dbe0ea;text-decoration:none;font-size:12px;max-width:100%}
+.bubble a.file-chip:hover{border-color:rgba(184,255,61,.45);color:#fff}
+.bubble a.file-chip b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .icon-btn{
   display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid transparent;
   background:transparent;color:var(--muted);cursor:pointer;transition:.18s;

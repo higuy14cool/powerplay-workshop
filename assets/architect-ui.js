@@ -820,6 +820,136 @@ render();
   const codeEditor = $("#codeEditor");
   const pythonOutput = $("#pythonOutput");
 
+  /* ---------- attachments: photos and files on their way to the Architect ---------- */
+  const attachBtn = $("#attachBtn");
+  const attachInput = $("#attachInput");
+  const attachStrip = $("#attachStrip");
+  const ATTACH_MAX = 6;
+  const ATTACH_BYTES = 1.6e6;
+
+  function humanSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function readAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("read failed"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /* Photos are shrunk before they are stored: the whole chat lives in browser storage. */
+  function shrinkImage(file) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 1280 / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+        canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        try {
+          resolve(canvas.toDataURL("image/jpeg", 0.78));
+        } catch (err) {
+          resolve("");
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve("");
+      };
+      img.src = url;
+    });
+  }
+
+  function paintPending() {
+    if (!attachStrip) return;
+    attachStrip.innerHTML = "";
+    attachStrip.hidden = !pending.length;
+    pending.forEach((item, i) => {
+      const chip = document.createElement("div");
+      chip.className = "attach-chip";
+      const thumb = item.isImage && item.url
+        ? `<img src="${item.url}" alt="">`
+        : `<span class="attach-icon" aria-hidden="true">${item.isImage ? "🖼" : "📄"}</span>`;
+      chip.innerHTML = `${thumb}<span class="nm">${escapeHtml(item.name)}</span>`;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.title = "Remove " + item.name;
+      del.setAttribute("aria-label", "Remove " + item.name);
+      del.innerHTML = "&times;";
+      del.addEventListener("click", () => {
+        pending.splice(i, 1);
+        paintPending();
+      });
+      chip.appendChild(del);
+      attachStrip.appendChild(chip);
+    });
+  }
+
+  async function addFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    for (const file of files) {
+      if (pending.length >= ATTACH_MAX) {
+        toast("Up to " + ATTACH_MAX + " files per message.");
+        break;
+      }
+      const isImage = /^image\//.test(file.type || "");
+      let url = "";
+      if (isImage) url = await shrinkImage(file);
+      if (!url) {
+        if (file.size > ATTACH_BYTES) {
+          toast(`${file.name} is too big — keep files under ${humanSize(ATTACH_BYTES)}.`, "err");
+          continue;
+        }
+        url = await readAsDataUrl(file);
+      }
+      if (!url) {
+        toast(`Could not read ${file.name}.`, "err");
+        continue;
+      }
+      pending.push({ name: file.name || "file", type: file.type || "", size: file.size || 0, isImage, url });
+    }
+    paintPending();
+  }
+
+  function clearPending() {
+    pending = [];
+    paintPending();
+  }
+
+  function toast(text, kind) {
+    if (window.PowerplayApp && window.PowerplayApp.toast) window.PowerplayApp.toast(text, kind || "ok");
+  }
+
+  function attachmentsHtml(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    return list
+      .map((a) => {
+        const name = escapeHtml(a.name || "file");
+        if (a.isImage || /^image\//.test(a.type || "")) {
+          return `<a class="msg-attach" href="${a.url}" download="${name}" target="_blank" rel="noopener"><img src="${a.url}" alt="${name}"></a>`;
+        }
+        return `<a class="file-chip" href="${a.url}" download="${name}">📄 <b>${name}</b><span>${humanSize(a.size)}</span></a>`;
+      })
+      .join("");
+  }
+
+  function attachmentsNote(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    return "\n\n[Attached: " + list.map((a) => `${a.name}${a.isImage ? " (photo)" : ""}`).join(", ") + "]";
+  }
+
+  let pending = [];
+
   function setEditingGame(game) {
     editingGame = game || null;
     if (saveBtn) {
@@ -919,19 +1049,20 @@ render();
     return safe;
   }
 
-  function addMessage(role, text, animate) {
+  function addMessage(role, text, animate, attachments) {
+    const files = Array.isArray(attachments) ? attachments : [];
     const wrap = document.createElement("div");
     wrap.className = "msg " + (role === "me" ? "msg-me" : "msg-ai");
     wrap.innerHTML = `
       <span class="msg-avatar">${role === "me" ? "YOU" : "AI"}</span>
-      <div class="bubble">${formatMessage(text)}</div>`;
+      <div class="bubble">${formatMessage(text)}${attachmentsHtml(files)}</div>`;
     chatLog.appendChild(wrap);
     chatLog.scrollTop = chatLog.scrollHeight;
     if (!restoring && window.PowerplayChats) {
-      window.PowerplayChats.record(role === "me" ? "me" : "ai", text);
+      window.PowerplayChats.record(role === "me" ? "me" : "ai", text, files);
     }
     if (!restoring) {
-      convo.push({ role: role === "me" ? "user" : "assistant", content: text });
+      convo.push({ role: role === "me" ? "user" : "assistant", content: text + attachmentsNote(files) });
       if (convo.length > 12) convo = convo.slice(-12);
     }
     return wrap;
@@ -1338,13 +1469,31 @@ render();
 
   function respond(prompt) {
     const trimmed = prompt.trim();
-    if (!trimmed) return;
+    const files = pending.slice();
+    if (!trimmed && !files.length) return;
     if (busy) return;
     busy = true;
-    addMessage("me", trimmed);
+    addMessage("me", trimmed, false, files);
+    clearPending();
     input.value = "";
     autoGrow();
     showTyping();
+
+    // Files without a word: say what arrived and ask what to do with it, instead of guessing.
+    if (!trimmed) {
+      setTimeout(() => {
+        hideTyping();
+        const names = files.map((f) => f.name).join(", ");
+        addMessage(
+          "ai",
+          `Got ${files.length === 1 ? "your file" : "your files"}: **${names}**.
+
+I can't open photos or documents on my own yet — tell me in a line what you want done with ${files.length === 1 ? "it" : "them"} (“make a shop like this screenshot”, “put this text into the game”) and I'll build it.`
+        );
+        busy = false;
+      }, 200);
+      return;
+    }
 
     // A greeting, a thanks or a compliment is answered here, at once.
     const quick = quickReply(trimmed);
@@ -2024,6 +2173,14 @@ It is a ${plan.archetype.name} build because ${detect(trimmed) === GENERIC ? `${
     respond(input.value);
   });
 
+  if (attachBtn && attachInput) {
+    attachBtn.addEventListener("click", () => attachInput.click());
+    attachInput.addEventListener("change", (e) => {
+      addFiles(e.target.files);
+      e.target.value = "";
+    });
+  }
+
   input.addEventListener("input", autoGrow);
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -2305,7 +2462,7 @@ It is a ${plan.archetype.name} build because ${detect(trimmed) === GENERIC ? `${
     restoring = true;
     chatLog.innerHTML = "";
     current = null;
-    chat.messages.forEach((m) => addMessage(m.role, m.text));
+    chat.messages.forEach((m) => addMessage(m.role, m.text, false, m.attachments));
     convo = chat.messages.map((m) => ({ role: m.role === "me" ? "user" : "assistant", content: m.text }));
     restoring = false;
     if (chat.plan) renderPlan(chat.plan, true);
