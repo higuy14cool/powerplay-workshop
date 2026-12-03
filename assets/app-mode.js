@@ -110,7 +110,7 @@
     // Workers only see the games assigned to them where the library sits.
     if (window.PowerplayApp && window.PowerplayApp.setGameScope) {
       window.PowerplayApp.setGameScope(
-        user.role === "worker"
+        user.role !== "admin"
           ? (game) => {
               const me = A.current();
               return !!me && (me.assigned || []).includes(game.id);
@@ -137,7 +137,8 @@
     const admin = !!user && user.role === "admin";
     $("#navAddPerson").hidden = !admin;
     $("#navSchedule").hidden = !admin;
-    $("#openAddGame").hidden = !admin;
+    // a quarter admin adds games to the library; a semi admin posts announcements
+    $("#openAddGame").hidden = !A.canCreateGames(user);
   }
 
   let checking = false;
@@ -321,7 +322,7 @@
 
   function refreshScope() {
     // Re-apply the worker's scope after an admin changes assignments.
-    if (window.PowerplayApp && window.PowerplayApp.setGameScope && A.current() && A.current().role === "worker") {
+    if (window.PowerplayApp && window.PowerplayApp.setGameScope && A.current() && A.current().role !== "admin") {
       window.PowerplayApp.setGameScope((game) => {
         const me = A.current();
         return !!me && (me.assigned || []).includes(game.id);
@@ -334,7 +335,7 @@
     const userSel = $("#assignUser");
     const gameSel = $("#assignGame");
     if (!userSel || !gameSel) return;
-    const workers = A.users().filter((u) => u.role === "worker");
+    const workers = A.users().filter((u) => u.role !== "admin");
     userSel.innerHTML = workers.length
       ? workers.map((u) => `<option value="${esc(u.id)}">${esc(u.username)}</option>`).join("")
       : '<option value="">No workers yet</option>';
@@ -343,6 +344,14 @@
       .join("");
   }
 
+  /* What each role means, spelled out before the change is made. */
+  const ROLE_ASK = {
+    worker: (name) => `Make ${name} a worker again? They work only on the games assigned to them.`,
+    quarter: (name) => `Make ${name} a quarter admin? They can add games to the library, and nothing else changes.`,
+    semi: (name) => `Make ${name} a semi admin? They can post in Announcements, and nothing else changes.`,
+    admin: (name) => `Make ${name} an admin? They can add and remove people, change roles, assign work and read every chat.`,
+  };
+
   function renderBoard() {
     const list = $("#boardList");
     const me = A.current();
@@ -350,7 +359,10 @@
     const admin = me.role === "admin";
     const people = A.users()
       .slice()
-      .sort((a, b) => (a.role === b.role ? a.username.localeCompare(b.username) : a.role === "worker" ? -1 : 1))
+      .sort((a, b) => {
+        const rank = (p) => A.ROLES.indexOf(p.role);
+        return rank(a) === rank(b) ? a.username.localeCompare(b.username) : rank(a) - rank(b);
+      })
       .filter((p) => admin || p.id === me.id);
 
     list.innerHTML = "";
@@ -419,26 +431,37 @@
           renderChat();
           toast("Person removed", "ok");
         });
-        const flip = document.createElement("button");
-        flip.className = "chip chip-outline role-btn";
-        flip.type = "button";
-        flip.textContent = person.role === "admin" ? "Make worker" : "Make admin";
-        flip.title = person.role === "admin" ? `Take admin rights from ${person.username}` : `Let ${person.username} run the workshop`;
-        flip.addEventListener("click", () => {
-          const to = person.role === "admin" ? "worker" : "admin";
-          const ask = to === "admin"
-            ? `Make ${person.username} an admin? They can add and remove people and read every chat.`
-            : `Make ${person.username} a worker again? They lose admin powers and see only their own chats.`;
-          if (!window.confirm(ask)) return;
+        const roleSelect = document.createElement("select");
+        roleSelect.className = "chip chip-outline role-select";
+        roleSelect.title = `What ${person.username} may do`;
+        roleSelect.setAttribute("aria-label", `Role for ${person.username}`);
+        A.ROLES.forEach((r) => {
+          const opt = document.createElement("option");
+          opt.value = r;
+          opt.textContent = A.ROLE_LABEL[r] || r;
+          if (r === person.role) opt.selected = true;
+          roleSelect.appendChild(opt);
+        });
+        roleSelect.addEventListener("change", () => {
+          const to = roleSelect.value;
+          if (to === person.role) return;
+          if (!window.confirm(ROLE_ASK[to](person.username))) {
+            roleSelect.value = person.role;
+            return;
+          }
           const res = A.setRole(person.id, to);
-          if (!res.ok) return toast(res.error, "err");
+          if (!res.ok) {
+            roleSelect.value = person.role;
+            return toast(res.error, "err");
+          }
           renderBoard();
           fillAssignForm();
           paintMe();
+          refreshScope();
           renderChat();
-          toast(`${person.username} is now ${to === "admin" ? "an admin" : "a worker"}`, "ok");
+          toast(`${person.username} is now ${A.ROLE_LABEL[to] || to}`, "ok");
         });
-        row.appendChild(flip);
+        row.appendChild(roleSelect);
         row.appendChild(del);
       }
 
@@ -569,8 +592,8 @@
     const me = A.current();
     if (!log || !me) return;
     const watch = watching();
-    /* Announcements is a noticeboard: admins post there, everyone else reads. */
-    const announce = state.scope === "group" && me.role !== "admin";
+    /* Announcements is a noticeboard: admins and semi admins post, everyone else reads. */
+    const announce = state.scope === "group" && !A.canPostAnnouncements(me);
     const canPost = !announce;
     const field = $("#chatInput");
     const sendBtn = $("#chatForm") ? $("#chatForm button[type=submit]") : null;
@@ -578,7 +601,7 @@
     if (field) {
       field.disabled = !canPost;
       field.placeholder = announce
-        ? "Announcements — admins post here"
+        ? "Announcements — admins and semi admins post here"
         : watch
         ? "Add a comment for the people in this chat…"
         : "Message the crew…";
@@ -593,7 +616,7 @@
     if (announce) {
       const note = document.createElement("p");
       note.className = "chat-watch-note";
-      note.textContent = "Announcements is read-only for workers. The admins post here.";
+      note.textContent = "Announcements is read-only for you. Admins and semi admins post here.";
       log.appendChild(note);
     }
     if (watch) {
@@ -1195,12 +1218,12 @@
       event.target.value = "";
       if (file) restoreAccountFile(file);
     });
-    // the website's own "New game" button stays as-is for admins
+    // the website's own "New game" button stays as-is for admins and quarter admins
     $("#openAddGame").addEventListener("click", (event) => {
-      if (A.isAdmin()) return;
+      if (A.canCreateGames()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      toast("Only admins can create games.", "err");
+      toast("Only admins and quarter admins can create games.", "err");
     }, true);
   }
 

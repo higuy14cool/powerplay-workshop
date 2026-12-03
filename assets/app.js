@@ -269,12 +269,20 @@
     return state.gameScope ? state.games.filter(state.gameScope) : state.games;
   }
 
-  /* A worker builds inside their games but does not run the shelf: the stage a
-     game is at (In progress / Prototype / Released) is the admin's call. */
+  /* Only a full admin runs the shelf: the stage a game is at (In progress /
+     Prototype / Released) is theirs alone, so a quarter or semi admin is held to
+     the worker rule here. */
   function isWorker() {
     const A = window.PowerplayAccounts;
     const me = A && A.current ? A.current() : null;
-    return !!me && me.role === "worker";
+    return !!me && me.role !== "admin";
+  }
+
+  /* Adding a game to the library: admins and quarter admins. */
+  function mayCreateGames() {
+    const A = window.PowerplayAccounts;
+    const me = A && A.current ? A.current() : null;
+    return !me || !!A.canCreateGames(me);
   }
 
   function setGameScope(fn) {
@@ -750,6 +758,8 @@
     };
     state.games.unshift(game);
     saveGames();
+    const A = window.PowerplayAccounts;
+    if (A && A.claimGame) A.claimGame(game.id);
     renderLibrary();
     toast(`“${game.title}” added to your library.`);
     return game;
@@ -899,6 +909,10 @@
 
   function handleAddSubmit(e) {
     e.preventDefault();
+    if (!mayCreateGames()) {
+      toast("Only admins and quarter admins can create games.", "err");
+      return;
+    }
     const form = e.currentTarget;
     const data = new FormData(form);
     const title = String(data.get("title") || "").trim();
@@ -925,6 +939,8 @@
     };
     state.games.unshift(game);
     saveGames();
+    const Acct = window.PowerplayAccounts;
+    if (Acct && Acct.claimGame) Acct.claimGame(game.id);
     renderLibrary();
     closeModal("add");
     toast(`“${game.title}” added to your library.`);

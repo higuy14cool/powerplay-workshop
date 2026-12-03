@@ -188,6 +188,13 @@ main{max-width:1280px;margin:0 auto;padding:0 clamp(18px,4vw,54px) 80px}
 .chip:hover{color:var(--text);border-color:var(--line-strong)}
 .chip.is-active{background:var(--lime);border-color:var(--lime);color:#0a0b10;font-weight:600}
 .chip-outline{background:transparent;border-style:dashed}
+.role-select{
+  appearance:none;-webkit-appearance:none;padding-right:30px;color:var(--text);
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+}
+.role-select option{background:#131726;color:#e8edf7}
 
 /* ---------- game grid ---------- */
 .game-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:18px}

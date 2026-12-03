@@ -16,7 +16,15 @@
     blue: { accent: "#5b9dff", ink: "#030a18" },
   };
 
-  const ROLE_LABEL = { admin: "Admin", worker: "Worker" };
+  /* Four roles. A worker builds inside what they are given; a quarter admin is
+     still a worker but may add games to the library; a semi admin is still a
+     worker but may post in Announcements; an admin runs the whole workshop. */
+  const ROLES = ["worker", "quarter", "semi", "admin"];
+  const ROLE_LABEL = { admin: "Admin", worker: "Worker", quarter: "Quarter admin", semi: "Semi admin" };
+
+  function normRole(v) {
+    return ROLES.indexOf(String(v || "")) >= 0 ? String(v) : "worker";
+  }
 
   /* Announcements was restarted on 24 Nov 2026: the old thread is cleared and from
      now on only admins post there. Every announcement posted since carries this
@@ -132,7 +140,7 @@
       if (!onlyHash && !String(entry.passcode || "").trim()) return;
       const name = String(entry.username).trim();
       const key = name.toLowerCase();
-      const role = entry.role === "admin" ? "admin" : "worker";
+      const role = normRole(entry.role);
       const pass = onlyHash ? "" : String(entry.passcode).trim();
       const found = state.users.find((u) => String(u.username || "").trim().toLowerCase() === key);
       if (found && entry.id && found.id !== entry.id && remapUser(found.id, entry.id)) changed = true;
@@ -210,7 +218,7 @@
         users.push({
           id: entry.id || null,
           username: String(entry.username).trim(),
-          role: entry.role === "admin" ? "admin" : "worker",
+          role: normRole(entry.role),
           assigned: Array.isArray(entry.assigned) ? entry.assigned.slice() : [],
           hash: String(entry.hash),
         });
@@ -222,7 +230,7 @@
         id: entry.id || null,
         username: String(entry.username).trim(),
         passcode: String(entry.passcode || "").trim(),
-        role: entry.role === "admin" ? "admin" : "worker",
+        role: normRole(entry.role),
         assigned: Array.isArray(entry.assigned) ? entry.assigned.slice() : [],
       });
     });
@@ -292,7 +300,7 @@
       if (!entry || !String(entry.username || "").trim() || !String(entry.passcode || "").trim()) return;
       const name = String(entry.username).trim();
       const pass = String(entry.passcode).trim();
-      const role = entry.role === "admin" ? "admin" : "worker";
+      const role = normRole(entry.role);
       const found = state.users.find((u) => String(u.username || "").trim().toLowerCase() === name.toLowerCase());
       if (!found) {
         state.users.push({
@@ -411,6 +419,15 @@
     return !!u && u.role === "admin";
   }
 
+  /* The two extra powers sit on top of being a worker; an admin has both. */
+  function canCreateGames(user = current()) {
+    return !!user && (user.role === "admin" || user.role === "quarter");
+  }
+
+  function canPostAnnouncements(user = current()) {
+    return !!user && (user.role === "admin" || user.role === "semi");
+  }
+
   /* A worker signs in the moment the admin publishes: ask GitHub Pages for the
      published people (bypassing the ten-minute asset cache) and merge them in. */
   async function refreshShared(creds) {
@@ -503,7 +520,7 @@
         id: hit.id || stableId(name),
         username: String(hit.username || name).trim(),
         passcode: pass,
-        role: hit.role === "admin" ? "admin" : "worker",
+        role: normRole(hit.role),
         avatar: null,
         color: AVATAR_COLORS[state.users.length % AVATAR_COLORS.length],
         assigned: Array.isArray(hit.assigned) ? hit.assigned.slice() : [],
@@ -594,7 +611,7 @@
       id: stableId(name),
       username: name,
       passcode: pass,
-      role: role === "admin" ? "admin" : "worker",
+      role: normRole(role),
       avatar: null,
       color: AVATAR_COLORS[state.users.length % AVATAR_COLORS.length],
       assigned: [],
@@ -629,11 +646,11 @@
      for themselves, so the workshop always keeps the admin who is signed in. */
   function setRole(userId, role) {
     if (!isAdmin()) return { ok: false, error: "Only admins can change a role." };
-    const next = role === "admin" ? "admin" : "worker";
+    const next = normRole(role);
     const target = state.users.find((u) => u.id === userId);
     if (!target) return { ok: false, error: "No such person." };
     if (target.id === state.currentUserId) return { ok: false, error: "You can't change your own role." };
-    if (target.role === "admin" && next === "worker" && state.users.filter((u) => u.role === "admin").length < 2) {
+    if (target.role === "admin" && next !== "admin" && state.users.filter((u) => u.role === "admin").length < 2) {
       return { ok: false, error: "The workshop needs at least one admin." };
     }
     if (target.role === next) return { ok: true, user: target };
@@ -672,7 +689,7 @@
   }
 
   function addGame({ title, genre, pitch }) {
-    if (!isAdmin()) return { ok: false, error: "Only admins can create games." };
+    if (!canCreateGames()) return { ok: false, error: "Only admins and quarter admins can create games." };
     const name = String(title || "").trim();
     if (name.length < 2) return { ok: false, error: "Give the game a title." };
     if (allGames().some((g) => g.title.toLowerCase() === name.toLowerCase())) {
@@ -721,6 +738,17 @@
     return { ok: true, user, game };
   }
 
+  /* A game someone may create lands on their own board, so they can work on it
+     without waiting for the admin to assign it. */
+  function claimGame(gameId) {
+    const me = current();
+    if (!me || !canCreateGames(me)) return { ok: false };
+    if ((me.assigned || []).includes(gameId)) return { ok: true };
+    me.assigned = (me.assigned || []).concat(gameId);
+    save();
+    return { ok: true };
+  }
+
   function unassign(gameId, userId) {
     if (!isAdmin()) return { ok: false, error: "Only admins can assign work." };
     const user = state.users.find((u) => u.id === userId);
@@ -755,7 +783,7 @@
      chat takes messages from the people in it. */
   function canPost(scopeId, user = current()) {
     if (!user) return false;
-    if (String(scopeId || "") === "group") return user.role === "admin";
+    if (String(scopeId || "") === "group") return canPostAnnouncements(user);
     return isParticipant(scopeId, user);
   }
 
@@ -786,7 +814,7 @@
     if (!user) return [];
     const head = [{ id: "group", label: "Announcements", kind: "group" }].concat(chatScopes(user));
     if (user.role === "admin") {
-      const workers = state.users.filter((u) => u.role === "worker");
+      const workers = state.users.filter((u) => u.role !== "admin");
       const mine = workers
         .map((u) => ({ id: dmScope(user.id, u.id), label: u.username, kind: "dm", user: u }))
         .filter((s) => hasMessages(s.id));
@@ -1250,9 +1278,13 @@
   window.PowerplayAccounts = {
     THEMES,
     AVATAR_COLORS,
+    ROLES,
     ROLE_LABEL,
+    normRole,
     current,
     isAdmin,
+    canCreateGames,
+    canPostAnnouncements,
     users,
     allGames,
     addPerson,
@@ -1262,6 +1294,7 @@
     addGame,
     assign,
     unassign,
+    claimGame,
     assignedTo,
     login,
     refreshShared,

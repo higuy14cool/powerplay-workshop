@@ -963,11 +963,14 @@ render();
     if (saveNewBtn) saveNewBtn.hidden = !!workerSession();
   }
 
-  // The signed-in worker, or null for admins and signed-out pages.
+  // The signed-in worker (a quarter admin may add games, so they are not one),
+  // or null for admins and signed-out pages.
   function workerSession() {
     const A = window.PowerplayAccounts;
     const me = A && A.current ? A.current() : null;
-    return me && me.role === "worker" ? me : null;
+    if (!me) return null;
+    const canCreate = A.canCreateGames ? A.canCreateGames(me) : me.role === "admin";
+    return canCreate ? null : me;
   }
 
   // Returns a refusal message when a worker may not build this, otherwise "".
@@ -1576,9 +1579,16 @@ I can't open photos or documents on my own yet — tell me in a line what you wa
       return "The person here is the workshop owner, so treat them as the admin: they may add, build and change anything, and you never refuse them.";
     }
     const who = me.username || "the person signed in";
-    return me.role === "worker"
-      ? `The person signed in is a WORKER (${who}). They may ask you for anything — explain, plan, review, and change the games assigned to them — and you say yes to all of it; the one thing you never do is add a new game to the library.`
-      : `The person signed in is an ADMIN (${who}). Admins own the library: they add games, assign them to people, and may ask for anything. Never refuse an admin, never say a new game cannot be added to the library, and never tell them the library belongs to someone else.`;
+    if (me.role === "admin") {
+      return `The person signed in is an ADMIN (${who}). Admins own the library: they add games, assign them to people, and may ask for anything. Never refuse an admin, never say a new game cannot be added to the library, and never tell them the library belongs to someone else.`;
+    }
+    if (me.role === "quarter") {
+      return `The person signed in is a QUARTER ADMIN (${who}). Like a worker they build inside the games assigned to them, but they may also add new games to the library. Say yes to any new game they ask for, and never tell them the library belongs to someone else. They cannot manage people, change roles, assign work or change a game's stage — those stay with the admin.`;
+    }
+    if (me.role === "semi") {
+      return `The person signed in is a SEMI ADMIN (${who}). Like a worker they build inside the games assigned to them, and they may post in Announcements. The one thing you never do is add a new game to the library — that stays with the admin and the quarter admins.`;
+    }
+    return `The person signed in is a WORKER (${who}). They may ask you for anything — explain, plan, review, and change the games assigned to them — and you say yes to all of it; the one thing you never do is add a new game to the library.`;
   }
 
   function aiRules() {
