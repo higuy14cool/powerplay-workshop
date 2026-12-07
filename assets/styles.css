@@ -144,6 +144,13 @@ img{max-width:100%}
 .rec-time{font-family:var(--mono);font-weight:700;color:#fff;font-variant-numeric:tabular-nums}
 .rec-of{color:#ffb3bc;font-size:11px}
 .rec-stop{margin-left:auto;padding:8px 14px;min-height:36px;font-size:12px}
+.gen-bar{display:flex;align-items:center;gap:12px;margin:0 12px 8px;padding:8px 12px;border:1px solid rgba(124,243,255,.45);border-radius:10px;background:rgba(124,243,255,.08);font-size:12px;color:#d6f7ff;flex-wrap:wrap}
+.gen-bar[hidden]{display:none}
+.gen-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52%}
+.gen-track{flex:1;min-width:90px;height:6px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden}
+.gen-fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#7cf3ff,#b8ff3d);transition:width .3s linear}
+.gen-cancel{margin-left:auto}
+@media (max-width:520px){.gen-label{max-width:100%;white-space:normal}.gen-track{order:3;flex-basis:100%}}
 .icon-btn{
   display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid transparent;
   background:transparent;color:var(--muted);cursor:pointer;transition:.18s;

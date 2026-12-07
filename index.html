@@ -210,6 +210,11 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
           <span class="rec-of">/ 1:00:00 max</span>
           <button class="btn btn-ghost rec-stop" type="button" id="recStop">Stop &amp; save</button>
         </div>
+        <div class="gen-bar" id="genBar" hidden>
+          <span class="gen-label" id="genLabel">Writing the storyboard…</span>
+          <div class="gen-track"><div class="gen-fill" id="genFill"></div></div>
+          <button class="btn btn-ghost rec-stop gen-cancel" type="button" id="genCancel">Cancel</button>
+        </div>
         <form class="composer" id="composer">
           <input type="file" id="attachInput" multiple hidden>
           <button class="btn btn-attach" type="button" id="attachBtn" aria-label="Attach a photo or file" title="Attach a photo or file">
@@ -791,6 +796,8 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
 <script src="assets/architect.js"></script>
 <script src="assets/architect-chats.js"></script>
 <script src="assets/architect-video.js"></script>
+<script src="assets/video-gen.js"></script>
+<script src="assets/architect-video-ai.js"></script>
 <script src="assets/ai.js"></script>
 <script src="assets/github-sync.js"></script>
   <script src="assets/architect-ui.js"></script>

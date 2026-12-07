@@ -828,6 +828,10 @@ render();
   const recBar = $("#recBar");
   const recTime = $("#recTime");
   const recStop = $("#recStop");
+  const genBar = $("#genBar");
+  const genLabel = $("#genLabel");
+  const genFill = $("#genFill");
+  const genCancel = $("#genCancel");
   const ATTACH_MAX = 6;
   const ATTACH_BYTES = 1.6e6;
 
@@ -1033,6 +1037,157 @@ Press play to watch it, or download the file. It lives in this tab only, so down
         transient: true,
       },
     ]);
+  }
+
+  /* ---------- generate a video: the Architect writes the scenes and draws them ---------- */
+  let generating = false;
+  let genCancelFn = null;
+
+  function secondsAsk(text) {
+    const t = String(text || "");
+    let m = /\b(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/i.exec(t);
+    if (m) return Math.min(3600, Math.round(parseFloat(m[1]) * 60));
+    m = /\b(\d+)\s*(?:seconds?|secs?)\b/i.exec(t);
+    if (m) return Math.min(3600, Math.max(3, parseInt(m[1], 10)));
+    return 0;
+  }
+
+  /* "make a 20 second video about ProKick", "generate a promo for the workshop". */
+  function parseVideoGenAsk(text) {
+    const t = String(text || "").trim();
+    if (!t || t.length > 240) return null;
+    if (/\bvideo\s*games?\b/i.test(t)) return null;
+    if (!/\b(generate|make|create|produce|build|render)\b/i.test(t)) return null;
+    if (!/\b(video|clip|trailer|promo|advert|advertisement|animation|teaser)\b/i.test(t)) return null;
+    let topic = "";
+    const about = /\b(?:about|of|for|on|showing|that shows|featuring)\s+(.+)$/i.exec(t);
+    if (about) topic = about[1];
+    else topic = t.replace(/\b(generate|make|create|produce|build|render)\b/gi, " ");
+    topic = topic
+      .replace(/\b(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|seconds?|secs?)\b/gi, " ")
+      .replace(/\b(video|clip|trailer|promo|advert|advertisement|animation|teaser)\b/gi, " ")
+      .replace(/\b(please|for me|a|an|the|me|my|our)\b/gi, " ")
+      .replace(/[^\w\s'&-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (topic.length < 2) return null;
+    // "make a video of this" is about the screen in front of them, not a new film
+    if (/^(this|that|it|me|myself|my screen|the screen|screen|us)$/i.test(topic)) return null;
+    return { topic, seconds: secondsAsk(t) };
+  }
+
+  function slug(text) {
+    return String(text || "video")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "video";
+  }
+
+  async function startVideoGeneration(ask) {
+    const V = window.PowerplayVideoGen;
+    const S = window.PowerplayVideoScript;
+    if (!V || !S) {
+      busy = false;
+      return addMessage("ai", "Video generation is not available in this version.");
+    }
+    if (generating) {
+      busy = false;
+      return addMessage("ai", "I'm still making the last video — press Cancel on its bar, or wait for it to finish.");
+    }
+    generating = true;
+    let cancelled = false;
+    genBar.hidden = false;
+    genFill.style.width = "0%";
+    genLabel.textContent = "Writing the storyboard…";
+    genCancel.disabled = false;
+    genCancelFn = null;
+    genCancel.onclick = () => {
+      cancelled = true;
+      genCancel.disabled = true;
+      genLabel.textContent = "Stopping…";
+      if (genCancelFn) genCancelFn();
+    };
+    const length = ask.seconds ? ` — about ${clock(ask.seconds)} long` : "";
+    addMessage(
+      "ai",
+      `Making a video about **${ask.topic}**${length}. First I write the scenes, then I draw and record them, which takes about as long as the video itself.`
+    );
+
+    let built;
+    try {
+      built = await S.build(ask.topic, { seconds: ask.seconds });
+    } catch (err) {
+      built = { board: S.fallback(ask.topic), engine: "local", offline: true };
+    }
+    const board = built.board;
+    const total = board.scenes.reduce((n, sc) => n + (Number(sc.seconds) || 4), 0);
+    genLabel.textContent = `Drawing ${board.scenes.length} scenes · ${clock(total)}…`;
+
+    let out;
+    try {
+      out = await V.render(board, {
+        title: ask.topic,
+        maxSeconds: 3600,
+        onControl: (ctl) => {
+          genCancelFn = ctl.cancel;
+          if (cancelled) ctl.cancel();
+        },
+        onProgress: (frac, info) => {
+          genFill.style.width = Math.round(frac * 100) + "%";
+          genLabel.textContent = `Drawing scene ${info.index + 1} of ${info.total} · ${Math.max(
+            0,
+            Math.ceil(info.seconds - info.elapsed)
+          )}s left`;
+        },
+      });
+    } catch (err) {
+      genBar.hidden = true;
+      generating = false;
+      busy = false;
+      return addMessage("ai", "I couldn't record the video in this browser — try Chrome or Edge.");
+    }
+
+    genBar.hidden = true;
+    generating = false;
+    genCancelFn = null;
+    busy = false;
+    if (cancelled || out.cancelled) {
+      try {
+        URL.revokeObjectURL(out.url);
+      } catch (err) {
+        /* the tab is closing */
+      }
+      return addMessage("ai", "Stopped — that video was not kept. Ask again whenever you want it.");
+    }
+    try {
+      URL.revokeObjectURL(out.url);
+    } catch (err) {
+      /* nothing to free */
+    }
+    // the finished file is handed to the chat below, so its own URL stays alive
+    out.url = window.URL.createObjectURL(out.blob);
+    if (window.PowerplayChats && window.PowerplayChats.ensure) window.PowerplayChats.ensure();
+    addMessage(
+      "ai",
+      `${built.offline ? "(The AI was unreachable, so I used a simple storyboard.) " : ""}Here is your video — **${out.title}**, ${
+        out.scenes
+      } scenes, ${clock(out.seconds)}, ${humanSize(out.size)}.
+
+Press play, or download it. It lives in this tab only, so download it if you want to keep it.`,
+      false,
+      [
+        {
+          name: `powerplay-${slug(ask.topic)}.webm`,
+          type: out.type,
+          size: out.size,
+          isVideo: true,
+          duration: out.seconds,
+          url: out.url,
+          transient: true,
+        },
+      ]
+    );
   }
 
   /* "make a video", "record your screen", "screen recording" — but not "video game". */
@@ -1574,6 +1729,13 @@ Press play to watch it, or download the file. It lives in this tab only, so down
     input.value = "";
     autoGrow();
     showTyping();
+
+    const genAsk = parseVideoGenAsk(trimmed);
+    if (genAsk) {
+      hideTyping();
+      startVideoGeneration(genAsk);
+      return;
+    }
 
     if (isVideoAsk(trimmed)) {
       hideTyping();
