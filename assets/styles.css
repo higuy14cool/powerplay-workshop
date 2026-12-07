@@ -131,6 +131,19 @@ img{max-width:100%}
 .bubble a.file-chip{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-top:6px;border:1px solid var(--line-strong);border-radius:10px;background:rgba(255,255,255,.05);color:#dbe0ea;text-decoration:none;font-size:12px;max-width:100%}
 .bubble a.file-chip:hover{border-color:rgba(184,255,61,.45);color:#fff}
 .bubble a.file-chip b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bubble span.file-chip{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-top:6px;border:1px solid var(--line-strong);border-radius:10px;background:rgba(255,255,255,.03);color:var(--muted);font-size:12px;max-width:100%}
+.bubble span.file-chip b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg-video-wrap{margin-top:8px;max-width:100%}
+.msg-video{display:block;width:100%;max-width:420px;max-height:280px;border-radius:10px;border:1px solid var(--line);background:#05070d}
+.btn-attach.is-recording{border-color:rgba(255,95,110,.7);color:#ff8f9c;background:rgba(255,95,110,.14)}
+.btn-attach.is-recording svg{animation:recPulse 1.2s ease-in-out infinite}
+@keyframes recPulse{0%,100%{opacity:1}50%{opacity:.35}}
+.rec-bar{display:flex;align-items:center;gap:10px;margin:0 12px 8px;padding:8px 12px;border:1px solid rgba(255,95,110,.45);border-radius:10px;background:rgba(255,95,110,.1);font-size:12px;color:#ffd9de;flex-wrap:wrap}
+.rec-bar[hidden]{display:none}
+.rec-dot{width:9px;height:9px;border-radius:50%;background:#ff5f6e;box-shadow:0 0 10px rgba(255,95,110,.8);animation:recPulse 1.2s ease-in-out infinite;flex-shrink:0}
+.rec-time{font-family:var(--mono);font-weight:700;color:#fff;font-variant-numeric:tabular-nums}
+.rec-of{color:#ffb3bc;font-size:11px}
+.rec-stop{margin-left:auto;padding:8px 14px;min-height:36px;font-size:12px}
 .icon-btn{
   display:grid;place-items:center;width:34px;height:34px;border-radius:9px;border:1px solid transparent;
   background:transparent;color:var(--muted);cursor:pointer;transition:.18s;

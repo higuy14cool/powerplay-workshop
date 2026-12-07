@@ -108,6 +108,12 @@
     return chat;
   }
 
+  /* A recording made before the first message still needs a conversation to live in. */
+  function ensure() {
+    adopt();
+    return currentSession() || create(ownerId());
+  }
+
   /* Called for every bubble; the greeting is not recorded because it has no session yet. */
   function record(role, text, attachments) {
     adopt();
@@ -119,13 +125,22 @@
     }
     const files = Array.isArray(attachments) ? attachments.filter((a) => a && a.url) : [];
     const message = { role, text: String(text || "") };
-    if (files.length) message.attachments = files.map((a) => ({
-      name: String(a.name || "file"),
-      type: String(a.type || ""),
-      size: Number(a.size) || 0,
-      isImage: !!a.isImage,
-      url: String(a.url),
-    }));
+    if (files.length) message.attachments = files.map((a) => {
+      const out = {
+        name: String(a.name || "file"),
+        type: String(a.type || ""),
+        size: Number(a.size) || 0,
+        isImage: !!a.isImage,
+      };
+      if (a.isVideo) {
+        /* A recording is far too big for browser storage: keep its name and length,
+           not the file, and say so when the chat is opened again. */
+        out.isVideo = true;
+        out.duration = Number(a.duration) || 0;
+      }
+      if (!a.transient) out.url = String(a.url);
+      return out;
+    });
     chat.messages.push(message);
     if (role === "me" && (chat.title === "New chat" || !chat.title)) {
       chat.title = titleFor(text || (files[0] && files[0].name) || "");
@@ -215,13 +230,20 @@
             if (Array.isArray(m.attachments) && m.attachments.length) {
               out.attachments = m.attachments
                 .filter((a) => a && typeof a.url === "string")
-                .map((a) => ({
-                  name: String(a.name || "file"),
-                  type: String(a.type || ""),
-                  size: Number(a.size) || 0,
-                  isImage: !!a.isImage,
-                  url: a.url,
-                }));
+                .map((a) => {
+                  const out = {
+                    name: String(a.name || "file"),
+                    type: String(a.type || ""),
+                    size: Number(a.size) || 0,
+                    isImage: !!a.isImage,
+                  };
+                  if (a.isVideo) {
+                    out.isVideo = true;
+                    out.duration = Number(a.duration) || 0;
+                  }
+                  out.url = a.url;
+                  return out;
+                });
             }
             return out;
           }),
@@ -352,6 +374,7 @@
 
   window.PowerplayChats = {
     record,
+    ensure,
     setPlan,
     startNew,
     open: selectChat,

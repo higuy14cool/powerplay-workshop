@@ -824,6 +824,10 @@ render();
   const attachBtn = $("#attachBtn");
   const attachInput = $("#attachInput");
   const attachStrip = $("#attachStrip");
+  const videoBtn = $("#videoBtn");
+  const recBar = $("#recBar");
+  const recTime = $("#recTime");
+  const recStop = $("#recStop");
   const ATTACH_MAX = 6;
   const ATTACH_BYTES = 1.6e6;
 
@@ -930,11 +934,31 @@ render();
     if (window.PowerplayApp && window.PowerplayApp.toast) window.PowerplayApp.toast(text, kind || "ok");
   }
 
+  function clock(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    return h
+      ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
+      : `${m}:${String(sec).padStart(2, "0")}`;
+  }
+
   function attachmentsHtml(list) {
     if (!Array.isArray(list) || !list.length) return "";
     return list
       .map((a) => {
         const name = escapeHtml(a.name || "file");
+        if (a.isVideo || /^video\//.test(a.type || "")) {
+          const length = a.duration ? " · " + clock(a.duration) : "";
+          const chip = a.url
+            ? `<a class="file-chip" href="${a.url}" download="${name}">🎥 <b>${name}</b><span>${humanSize(a.size)}${length}</span></a>`
+            : `<span class="file-chip">🎥 <b>${name}</b><span>${humanSize(a.size)}${length} · not kept</span></span>`;
+          const player = a.url
+            ? `<video class="msg-video" src="${a.url}" controls playsinline preload="metadata"></video>`
+            : `<p class="hint-small">This recording was too big to keep — the file was only in the tab that made it.</p>`;
+          return `<div class="msg-video-wrap">${player}${chip}</div>`;
+        }
         if (a.isImage || /^image\//.test(a.type || "")) {
           return `<a class="msg-attach" href="${a.url}" download="${name}" target="_blank" rel="noopener"><img src="${a.url}" alt="${name}"></a>`;
         }
@@ -949,6 +973,75 @@ render();
   }
 
   let pending = [];
+
+  /* ---------- video: record a screen or a tab, never longer than one hour ---------- */
+  const PLACEHOLDER = "Describe an app or game — or ask me how something works…";
+
+  function videoFileName() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `powerplay-video-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.webm`;
+  }
+
+  function startVideoRecording() {
+    const V = window.PowerplayVideo;
+    if (!V) return toast("Video is not available in this version.", "err");
+    V.start({
+      onStart: () => {
+        if (recBar) recBar.hidden = false;
+        if (recTime) recTime.textContent = "0:00";
+        if (videoBtn) {
+          videoBtn.classList.add("is-recording");
+          videoBtn.title = "Stop recording";
+        }
+        if (input) input.placeholder = "Recording — press Stop & save when you are done…";
+        toast("Recording — up to 1 hour. Stop it here or with the browser's Stop sharing.", "ok");
+      },
+      onTick: (secs) => {
+        if (recTime) recTime.textContent = clock(secs);
+      },
+      onStop: (meta) => finishVideo(meta),
+    }).then((res) => {
+      if (res && !res.ok) toast(res.error, "err");
+    });
+  }
+
+  function stopVideoRecording() {
+    if (window.PowerplayVideo) window.PowerplayVideo.stop("stopped");
+  }
+
+  function finishVideo(meta) {
+    if (recBar) recBar.hidden = true;
+    if (videoBtn) {
+      videoBtn.classList.remove("is-recording");
+      videoBtn.title = "Record a video — up to 1 hour";
+    }
+    if (input) input.placeholder = PLACEHOLDER;
+    if (window.PowerplayChats && window.PowerplayChats.ensure) window.PowerplayChats.ensure();
+    const atLimit = meta.reason === "limit";
+    const line = `Recorded **${clock(meta.seconds)}**${atLimit ? " — that is the 1-hour limit" : ""} · ${humanSize(meta.size)}.`;
+    addMessage("ai", `${line}
+
+Press play to watch it, or download the file. It lives in this tab only, so download it if you want to keep it.`, false, [
+      {
+        name: videoFileName(),
+        type: meta.type,
+        size: meta.size,
+        isVideo: true,
+        duration: meta.seconds,
+        url: meta.url,
+        transient: true,
+      },
+    ]);
+  }
+
+  /* "make a video", "record your screen", "screen recording" — but not "video game". */
+  const VIDEO_ASK = /\b(make|record|create|capture|start)\b[^.]{0,24}\b(video|recording)\b/i;
+  function isVideoAsk(text) {
+    const t = String(text || "");
+    if (!VIDEO_ASK.test(t) || /\bvideo\s*game\b/i.test(t)) return false;
+    return t.length <= 90;
+  }
 
   function setEditingGame(game) {
     editingGame = game || null;
@@ -1481,6 +1574,14 @@ render();
     input.value = "";
     autoGrow();
     showTyping();
+
+    if (isVideoAsk(trimmed)) {
+      hideTyping();
+      busy = false;
+      addMessage("ai", "Sure — I can record your screen for **up to 1 hour**. Pick the tab or window to capture in the browser's picker, then press **Stop & save** here (or the browser's Stop sharing) when you're done. The video appears in this chat, ready to play or download.");
+      startVideoRecording();
+      return;
+    }
 
     // Files without a word: say what arrived and ask what to do with it, instead of guessing.
     if (!trimmed) {
@@ -2182,6 +2283,15 @@ It is a ${plan.archetype.name} build because ${detect(trimmed) === GENERIC ? `${
     e.preventDefault();
     respond(input.value);
   });
+
+  if (videoBtn) {
+    videoBtn.addEventListener("click", () => {
+      const V = window.PowerplayVideo;
+      if (V && V.isRecording()) stopVideoRecording();
+      else startVideoRecording();
+    });
+  }
+  if (recStop) recStop.addEventListener("click", stopVideoRecording);
 
   if (attachBtn && attachInput) {
     attachBtn.addEventListener("click", () => attachInput.click());
