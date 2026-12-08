@@ -1253,17 +1253,50 @@ Press play, or download it. ${
 
   // "cut the first two seconds", "make it black and white", "add a title" over a video file.
   const EDIT_WORDS =
-    /\b(edit|cut|trim|short(en|er)?|longer|lengthen|chop|crop|re-?edit|slow|slower|fast|faster|speed|reverse|mirror|black and white|black & white|grayscale|greyscale|mono(chrome)?|mute|silent|brighten|darker|contrast|saturate|filter|colour|color|vignette|fade|caption|subtitle|title|text|watermark|logo|intro|outro)\b/i;
+    /\b(edit|cut|trim|short(en|er)?|longer|lengthen|chop|crop|re-?edit|slow|slower|fast|faster|speed|reverse|mirror|re-?order|rearrange|move|merge|join|combine|black and white|black & white|grayscale|greyscale|mono(chrome)?|mute|silent|brighten|darker|contrast|saturate|filter|colour|color|vignette|fade|caption|subtitle|title|text|watermark|logo|intro|outro)\b/i;
+
+  // Words that mean the message is about a clip, even without an edit verb.
+  const CLIP_WORDS = /\b(video|clip|footage|recording|highlights?|reel|movie)\b/i;
 
   function videoFileOf(files) {
     return (files || []).find((f) => f && (f.isVideo || /^video\//.test(f.type || ""))) || null;
   }
 
-  function wantsVideoEdit(text) {
+  // People often send the clip first and say what to do with it in the next message.
+  // `last` says the clip is inside the newest message from the person, so the
+  // next thing they write is about that clip even without the word "video".
+  function recentClip() {
+    const C = window.PowerplayChats;
+    if (!C || !C.list) return null;
+    const chat = C.list()[0];
+    if (!chat || !Array.isArray(chat.messages)) return null;
+    const msgs = chat.messages;
+    const from = Math.max(0, msgs.length - 8);
+    for (let i = msgs.length - 1; i >= from; i--) {
+      const atts = msgs[i].attachments || [];
+      for (let j = atts.length - 1; j >= 0; j--) {
+        const a = atts[j];
+        if (!a || !(a.key || a.url)) continue;
+        if (!a.isVideo && !/^video\//.test(a.type || "")) continue;
+        // Only the newest message from the person counts as "just sent": the one
+        // that is being answered is recorded before this runs.
+        let after = 0;
+        for (let k = i + 1; k < msgs.length; k++) if (msgs[k].role === "me") after++;
+        return { item: a, last: after <= 1 };
+      }
+    }
+    return null;
+  }
+
+  // A clip in hand plus an instruction is an edit, even when the words are not
+  // "edit" or "cut": "put the penalty near the end, keep the scoreboard".
+  function wantsClipEdit(text, attached) {
     const t = String(text || "").trim();
-    if (!t || t.length > 300) return false;
+    if (!t || t.length > 400) return false;
     if (/\bvideo\s*games?\b/i.test(t)) return false;
-    return EDIT_WORDS.test(t);
+    if (EDIT_WORDS.test(t)) return true;
+    if (isQuestion(t)) return false;
+    return attached ? true : CLIP_WORDS.test(t);
   }
 
   async function fileBlob(item) {
@@ -1321,7 +1354,7 @@ Press play, or download it. ${
     return bits.length ? bits.join(", ") : "a light clean-up (fades and vignette)";
   }
 
-  async function startVideoEdit(item, ask) {
+  async function startVideoEdit(item, ask, soft) {
     const E = window.PowerplayVideoEdit;
     const EA = window.PowerplayVideoEditAI;
     if (!E || !EA) {
@@ -1374,6 +1407,28 @@ Press play, or download it. ${
       built = { plan: EA.fallback(ask, meta), engine: "local", offline: true };
     }
     if (cancelled) return stop("Stopped — your clip was left as it was.");
+
+    const p = built.plan;
+    const untouched =
+      !p.captions.length &&
+      !p.label &&
+      !p.mute &&
+      p.speed === 1 &&
+      !p.filter.grayscale &&
+      !p.filter.sepia &&
+      !p.filter.hue &&
+      !p.filter.blur &&
+      p.filter.brightness === 1 &&
+      p.filter.contrast === 1 &&
+      p.filter.saturate === 1 &&
+      p.keep.length === 1 &&
+      p.keep[0].from < 0.05 &&
+      Math.abs(p.keep[0].to - meta.duration) < 0.25;
+    if (soft && untouched) {
+      return stop(
+        `I read **${item.name}**, but I couldn't find a change in that. Say what to change — “cut the first 5 seconds”, “make it black and white”, “put a title that says FINAL at the end”, “take the sound out”.`
+      );
+    }
 
     genLabel.textContent = `Editing ${clock(meta.duration)} of video…`;
     let out;
@@ -2013,13 +2068,8 @@ Press play, or download it. ${
       return;
     }
 
-    // A video in the message plus an edit request: the AI cuts and re-records that clip.
-    const clip = videoFileOf(files);
-    if (clip && wantsVideoEdit(trimmed)) {
-      hideTyping();
-      startVideoEdit(clip, trimmed);
-      return;
-    }
+    // A video in this message: an instruction about it is an edit of it.
+    const attachedClip = videoFileOf(files);
 
     if (isVideoAsk(trimmed)) {
       hideTyping();
@@ -2034,7 +2084,7 @@ Press play, or download it. ${
       setTimeout(() => {
         hideTyping();
         const names = files.map((f) => f.name).join(", ");
-        if (clip) {
+        if (attachedClip) {
           addMessage(
             "ai",
             `Got your video: **${names}**.
@@ -2091,6 +2141,32 @@ I can't open photos or documents on my own yet — tell me in a line what you wa
       }
       busy = false;
       return;
+    }
+
+    // The clip may have been sent in an earlier message: a later instruction still edits it.
+    if (!namedGame(trimmed) && !isBuildAsk(trimmed)) {
+      const recent = attachedClip ? null : recentClip();
+      const clip = attachedClip || (recent && recent.item);
+      const near = !!attachedClip || !!(recent && recent.last);
+      if (clip && wantsClipEdit(trimmed, near)) {
+        hideTyping();
+        startVideoEdit(clip, trimmed, !EDIT_WORDS.test(trimmed));
+        return;
+      }
+      const aboutClip =
+        trimmed.length < 300 &&
+        CLIP_WORDS.test(trimmed) &&
+        !/\b(player|tab|section|button|page|component|feature|screen)\b/i.test(trimmed) &&
+        !isQuestion(trimmed);
+      if (!clip && aboutClip) {
+        hideTyping();
+        busy = false;
+        addMessage(
+          "ai",
+          "I need the clip before I can cut it — attach the video with the **＋** (paperclip) next to Send, then tell me what to do with it in the same message: “make it black and white”, “cut the first 5 seconds”, “put a title at the end”."
+        );
+        return;
+      }
     }
 
     // A message that names one of the games is an edit of that game, not a new build.
