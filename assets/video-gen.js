@@ -659,7 +659,7 @@
     }
 
     const chunks = [];
-    const startedAt = Date.now();
+    let startedAt = Date.now();
     rec.ondataavailable = (e) => {
       if (e.data && e.data.size) chunks.push(e.data);
     };
@@ -677,7 +677,7 @@
     };
 
     function frame() {
-      if (stopped) return;
+      if (stopped || paused) return;
       const elapsed = (Date.now() - startedAt) / 1000;
       let acc = 0;
       let index = board.scenes.length - 1;
@@ -701,6 +701,7 @@
     function stop() {
       if (stopped) return;
       stopped = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       cancelAnimationFrame(raf);
       try {
         if (rec.state !== "inactive") rec.stop();
@@ -719,6 +720,34 @@
         },
       });
     }
+
+    // A hidden tab gets no animation frames, so the canvas would never be painted and
+    // the file would come out black. Hold the take until the screen is back instead.
+    let paused = false;
+    let pausedAt = 0;
+    const onVisibility = () => {
+      if (stopped) return;
+      try {
+        if (document.hidden) {
+          if (paused) return;
+          paused = true;
+          pausedAt = Date.now();
+          cancelAnimationFrame(raf);
+          if (rec.state === "recording") rec.pause();
+          if (o.onPause) o.onPause(true);
+          return;
+        }
+        if (!paused) return;
+        paused = false;
+        startedAt += Date.now() - pausedAt;
+        if (rec.state === "paused") rec.resume();
+        if (o.onPause) o.onPause(false);
+        raf = requestAnimationFrame(frame);
+      } catch (err) {
+        /* a recorder that is closing cannot be held */
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     // draw one frame before the recorder opens so the first chunk is not blank
     drawFrame(ctx, board, total, 0, 0, 0, 0, "0:00");

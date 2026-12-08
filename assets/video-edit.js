@@ -293,6 +293,32 @@
     // base = how many seconds of output the earlier cuts already covered
     let base = 0;
 
+    // Leaving the tab stops animation frames and can pause the picture, which records
+    // black. Hold the take until the screen is back, then carry on where it stopped.
+    let paused = false;
+    const onVisibility = () => {
+      if (cancelled) return;
+      try {
+        if (document.hidden) {
+          if (paused) return;
+          paused = true;
+          if (recorder.state === "recording") recorder.pause();
+          el.pause();
+          if (o.onPause) o.onPause(true);
+          return;
+        }
+        if (!paused) return;
+        paused = false;
+        if (recorder.state === "paused") recorder.resume();
+        if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+        el.play().catch(() => {});
+        if (o.onPause) o.onPause(false);
+      } catch (err) {
+        /* a recorder that is closing cannot be held */
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
     try {
       for (const seg of plan.keep) {
         if (cancelled) break;
@@ -320,6 +346,7 @@
         base += (seg.to - seg.from) / plan.speed;
       }
     } finally {
+      document.removeEventListener("visibilitychange", onVisibility);
       try {
         el.pause();
       } catch (err) {

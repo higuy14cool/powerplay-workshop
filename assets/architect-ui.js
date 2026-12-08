@@ -1127,6 +1127,17 @@ Press play to watch it, or download the file. ${
       .slice(0, 40) || "video";
   }
 
+  // Keeping the screen on stops phones from sleeping through a take.
+  async function keepAwake() {
+    try {
+      if (navigator.wakeLock) await navigator.wakeLock.request("screen");
+    } catch (err) {
+      /* the screen may still sleep */
+    }
+  }
+
+  const PAUSE_LABEL = "Paused — come back to this screen to finish. Nothing is lost.";
+
   async function startVideoGeneration(ask) {
     const V = window.PowerplayVideoGen;
     const S = window.PowerplayVideoScript;
@@ -1167,6 +1178,7 @@ Press play to watch it, or download the file. ${
     const total = board.scenes.reduce((n, sc) => n + (Number(sc.seconds) || 4), 0);
     genLabel.textContent = `Drawing ${board.scenes.length} scenes · ${clock(total)}…`;
 
+    keepAwake();
     let out;
     try {
       out = await V.render(board, {
@@ -1183,6 +1195,10 @@ Press play to watch it, or download the file. ${
         onControl: (ctl) => {
           genCancelFn = ctl.cancel;
           if (cancelled) ctl.cancel();
+        },
+        onPause: (on) => {
+          genLabel.textContent = on ? PAUSE_LABEL : "Carrying on…";
+          if (!on) keepAwake();
         },
         onProgress: (frac, info) => {
           genFill.style.width = Math.round(22 + frac * 78) + "%";
@@ -1431,6 +1447,7 @@ Press play, or download it. ${
     }
 
     genLabel.textContent = `Editing ${clock(meta.duration)} of video…`;
+    keepAwake();
     let out;
     try {
       out = await E.apply(blob, built.plan, {
@@ -1438,6 +1455,10 @@ Press play, or download it. ${
         onControl: (ctl) => {
           genCancelFn = ctl.cancel;
           if (cancelled) ctl.cancel();
+        },
+        onPause: (on) => {
+          genLabel.textContent = on ? PAUSE_LABEL : "Carrying on…";
+          if (!on) keepAwake();
         },
         onProgress: (frac, info) => {
           genFill.style.width = Math.round(frac * 100) + "%";
