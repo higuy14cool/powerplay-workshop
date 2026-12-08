@@ -1249,6 +1249,200 @@ Press play, or download it. ${
     );
   }
 
+  /* ---------- video editing: the AI edits a clip the worker attached ---------- */
+
+  // "cut the first two seconds", "make it black and white", "add a title" over a video file.
+  const EDIT_WORDS =
+    /\b(edit|cut|trim|short(en|er)?|longer|lengthen|chop|crop|re-?edit|slow|slower|fast|faster|speed|reverse|mirror|black and white|black & white|grayscale|greyscale|mono(chrome)?|mute|silent|brighten|darker|contrast|saturate|filter|colour|color|vignette|fade|caption|subtitle|title|text|watermark|logo|intro|outro)\b/i;
+
+  function videoFileOf(files) {
+    return (files || []).find((f) => f && (f.isVideo || /^video\//.test(f.type || ""))) || null;
+  }
+
+  function wantsVideoEdit(text) {
+    const t = String(text || "").trim();
+    if (!t || t.length > 300) return false;
+    if (/\bvideo\s*games?\b/i.test(t)) return false;
+    return EDIT_WORDS.test(t);
+  }
+
+  async function fileBlob(item) {
+    if (item.key && window.PowerplayFiles) {
+      const saved = await window.PowerplayFiles.get(item.key);
+      if (saved && saved.blob) return saved.blob;
+      if (saved instanceof Blob) return saved;
+    }
+    if (item.url) return (await fetch(item.url)).blob();
+    return null;
+  }
+
+  function probeVideo(blob) {
+    return new Promise((resolve) => {
+      const el = document.createElement("video");
+      el.preload = "metadata";
+      el.playsInline = true;
+      el.src = URL.createObjectURL(blob);
+      const finish = (meta) => {
+        URL.revokeObjectURL(el.src);
+        resolve(meta);
+      };
+      el.addEventListener(
+        "loadedmetadata",
+        () =>
+          finish({
+            duration: Number.isFinite(el.duration) ? el.duration : 0,
+            width: el.videoWidth,
+            height: el.videoHeight,
+            hasAudio: true,
+          }),
+        { once: true }
+      );
+      el.addEventListener("error", () => finish(null), { once: true });
+    });
+  }
+
+  function planNote(plan, duration) {
+    const bits = [];
+    const kept = plan.keep.reduce((n, s) => n + (s.to - s.from), 0);
+    if (plan.keep.length > 1) bits.push(`${plan.keep.length} cuts`);
+    else if (duration && kept < duration - 0.3) bits.push(`trimmed to ${clock(kept)}`);
+    if (plan.speed !== 1) bits.push(`${plan.speed}× speed`);
+    if (plan.filter.grayscale >= 0.9) bits.push("black and white");
+    else if (plan.filter.sepia >= 0.5) bits.push("sepia");
+    else if (plan.filter.brightness !== 1 || plan.filter.contrast !== 1 || plan.filter.saturate !== 1 || plan.filter.blur) {
+      bits.push("colour grade");
+    }
+    if (plan.captions.length) bits.push(`${plan.captions.length} caption${plan.captions.length === 1 ? "" : "s"}`);
+    if (plan.label) bits.push(`“${plan.label}” corner label`);
+    if (plan.mute) bits.push("sound removed");
+    return bits.length ? bits.join(", ") : "a light clean-up (fades and vignette)";
+  }
+
+  async function startVideoEdit(item, ask) {
+    const E = window.PowerplayVideoEdit;
+    const EA = window.PowerplayVideoEditAI;
+    if (!E || !EA) {
+      busy = false;
+      return addMessage("ai", "Video editing is not available in this version.");
+    }
+    if (generating) {
+      busy = false;
+      return addMessage("ai", "I'm still working on a video — press Cancel on its bar, or wait for it here.");
+    }
+    generating = true;
+    let cancelled = false;
+    genBar.hidden = false;
+    genFill.style.width = "0%";
+    genLabel.textContent = "Opening your clip…";
+    genCancel.disabled = false;
+    genCancelFn = null;
+    genCancel.onclick = () => {
+      cancelled = true;
+      genCancel.disabled = true;
+      genLabel.textContent = "Stopping…";
+      if (genCancelFn) genCancelFn();
+    };
+    addMessage("ai", `Editing **${item.name}** — I read your clip, choose the cuts, then record the new version. It takes about as long as the clip itself.`);
+
+    const stop = (msg) => {
+      genBar.hidden = true;
+      generating = false;
+      genCancelFn = null;
+      busy = false;
+      addMessage("ai", msg);
+    };
+
+    let blob;
+    try {
+      blob = await fileBlob(item);
+    } catch (err) {
+      blob = null;
+    }
+    if (!blob) return stop("I couldn't find that video on this device any more — attach it again and I'll edit it.");
+
+    const meta = await probeVideo(blob);
+    if (!meta || !meta.width) return stop("That file didn't open as a video — try MP4 or WebM, or attach another copy.");
+
+    genLabel.textContent = "Reading the clip…";
+    let built;
+    try {
+      built = await EA.build(ask, meta);
+    } catch (err) {
+      built = { plan: EA.fallback(ask, meta), engine: "local", offline: true };
+    }
+    if (cancelled) return stop("Stopped — your clip was left as it was.");
+
+    genLabel.textContent = `Editing ${clock(meta.duration)} of video…`;
+    let out;
+    try {
+      out = await E.apply(blob, built.plan, {
+        isCancelled: () => cancelled,
+        onControl: (ctl) => {
+          genCancelFn = ctl.cancel;
+          if (cancelled) ctl.cancel();
+        },
+        onProgress: (frac, info) => {
+          genFill.style.width = Math.round(frac * 100) + "%";
+          genLabel.textContent = `Editing · ${clock(info.elapsed)} of ${clock(info.total)} · ${Math.max(
+            0,
+            Math.ceil(info.total - info.elapsed)
+          )}s left`;
+        },
+      });
+    } catch (err) {
+      return stop("I couldn't record the edit in this browser — try Chrome or Edge.");
+    }
+    if (cancelled || out.cancelled) {
+      try {
+        URL.revokeObjectURL(out.url);
+      } catch (err) {
+        /* nothing to free */
+      }
+      return stop("Stopped — the original clip is untouched. Ask again whenever you want the edit.");
+    }
+
+    genBar.hidden = true;
+    generating = false;
+    genCancelFn = null;
+    busy = false;
+    try {
+      URL.revokeObjectURL(out.url);
+    } catch (err) {
+      /* nothing to free */
+    }
+    out.url = window.URL.createObjectURL(out.blob);
+    if (window.PowerplayChats && window.PowerplayChats.ensure) window.PowerplayChats.ensure();
+    const name = `powerplay-${slug(built.plan.title)}-edit.webm`;
+    const key = await keepVideo(out, name);
+    const note = planNote(built.plan, meta.duration);
+    addMessage(
+      "ai",
+      `${built.offline ? "(The AI was unreachable, so I applied a simple clean-up.) " : ""}Here is your edit — **${
+        built.plan.title
+      }**, ${note} · ${clock(out.seconds)} of new video from a ${clock(meta.duration)} clip, ${humanSize(out.size)}.${
+        out.muted && !built.plan.mute ? "\n\nThe browser wouldn't give me the sound, so this cut is silent." : ""
+      }
+
+Press play, or download it. ${
+        key ? "It is saved in this browser, so it is still here after a reload." : "It lives in this tab only, so download it if you want to keep it."
+      }`,
+      false,
+      [
+        Object.assign(
+          {
+            name,
+            type: out.type,
+            size: out.size,
+            isVideo: true,
+            duration: out.seconds,
+            url: out.url,
+          },
+          key ? { key } : { transient: true }
+        ),
+      ]
+    );
+  }
+
   /* "make a video", "record your screen", "screen recording" — but not "video game". */
   const VIDEO_ASK = /\b(make|record|create|capture|start)\b[^.]{0,24}\b(video|recording)\b/i;
   function isVideoAsk(text) {
@@ -1816,6 +2010,14 @@ Press play, or download it. ${
       return;
     }
 
+    // A video in the message plus an edit request: the AI cuts and re-records that clip.
+    const clip = videoFileOf(files);
+    if (clip && wantsVideoEdit(trimmed)) {
+      hideTyping();
+      startVideoEdit(clip, trimmed);
+      return;
+    }
+
     if (isVideoAsk(trimmed)) {
       hideTyping();
       busy = false;
@@ -1829,6 +2031,16 @@ Press play, or download it. ${
       setTimeout(() => {
         hideTyping();
         const names = files.map((f) => f.name).join(", ");
+        if (clip) {
+          addMessage(
+            "ai",
+            `Got your video: **${names}**.
+
+Tell me what to do with it and I edit it here — “cut the first 3 seconds”, “make it black and white”, “slow it down”, “add a title that says POWERPLAY”, or “take the sound out”. I keep your original file as it is.`
+          );
+          busy = false;
+          return;
+        }
         addMessage(
           "ai",
           `Got ${files.length === 1 ? "your file" : "your files"}: **${names}**.

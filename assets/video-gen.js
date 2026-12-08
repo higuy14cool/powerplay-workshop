@@ -769,5 +769,6 @@
     sleep,
     photo: loadPhoto,
     keywords,
+    patchDuration,
   };
 })();
