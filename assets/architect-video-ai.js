@@ -3,8 +3,11 @@
 (function () {
   const SYSTEM = `You write storyboards for short promotional videos for POWERPLAY, a game studio.
 Reply with JSON only, no prose and no code fences, in exactly this shape:
-{"title":"short title","scenes":[{"headline":"up to 8 words","sub":"up to 18 words","seconds":4}]}
+{"title":"short title","scenes":[{"headline":"up to 6 words","sub":"up to 14 words","image":"what the camera sees","seconds":4}]}
 Rules: 3 to 6 scenes. Each scene is a single idea. The first scene is the hook, the last is a closing call to action.
+"image" is the most important field: a concrete, filmable description of the shot — who or what is in frame,
+the place, the time of day, the light and the mood (for example "a striker mid-volley under stadium floodlights,
+rain in the air, crowd blurred behind"). Never ask for text, letters, logos or signs in the image.
 Write real, specific copy for the subject — never placeholders like "Scene 1" or "Lorem ipsum".`;
 
   function tidy(text, max) {
@@ -37,13 +40,14 @@ Write real, specific copy for the subject — never placeholders like "Scene 1" 
   function fallback(prompt) {
     const subject = tidy(prompt, 70) || "POWERPLAY";
     const titled = subject.charAt(0).toUpperCase() + subject.slice(1);
+    const shot = (tail) => `${subject}, ${tail}`;
     return {
       title: titled,
       scenes: [
-        { headline: titled, sub: "A POWERPLAY Studio video", seconds: 4 },
-        { headline: "Made in the Architect", sub: "Ask for any idea and it becomes a video", seconds: 4 },
-        { headline: "Built by workers, shipped by admins", sub: "Every game in the library is made here", seconds: 4 },
-        { headline: "POWERPLAY", sub: "Your next game starts here", seconds: 3 },
+        { headline: titled, sub: "A POWERPLAY Studio video", seconds: 4, image: shot("hero shot, dramatic backlight, deep shadows") },
+        { headline: "Made in the Architect", sub: "Ask for any idea and it becomes a video", seconds: 4, image: shot("close-up detail, shallow depth of field, warm rim light") },
+        { headline: "Built by workers, shipped by admins", sub: "Every game in the library is made here", seconds: 4, image: shot("wide establishing shot at dusk, pin-sharp foreground") },
+        { headline: "POWERPLAY", sub: "Your next game starts here", seconds: 3, image: shot("silhouette against a bright horizon, cinematic haze") },
       ],
     };
   }

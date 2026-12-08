@@ -832,8 +832,6 @@ render();
   const genLabel = $("#genLabel");
   const genFill = $("#genFill");
   const genCancel = $("#genCancel");
-  const ATTACH_MAX = 6;
-  const ATTACH_BYTES = 1.6e6;
 
   function humanSize(bytes) {
     const n = Number(bytes) || 0;
@@ -902,29 +900,39 @@ render();
     });
   }
 
+  /* No size limit: files go into the browser database as they are and the chat
+     only keeps the key, so a big video costs the chat nothing. */
   async function addFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    const store = window.PowerplayFiles;
     for (const file of files) {
-      if (pending.length >= ATTACH_MAX) {
-        toast("Up to " + ATTACH_MAX + " files per message.");
-        break;
-      }
       const isImage = /^image\//.test(file.type || "");
-      let url = "";
-      if (isImage) url = await shrinkImage(file);
-      if (!url) {
-        if (file.size > ATTACH_BYTES) {
-          toast(`${file.name} is too big — keep files under ${humanSize(ATTACH_BYTES)}.`, "err");
+      const item = { name: file.name || "file", type: file.type || "", size: file.size || 0, isImage, url: "" };
+      if (isImage) {
+        item.url = await shrinkImage(file);
+        if (item.url) {
+          pending.push(item);
           continue;
         }
-        url = await readAsDataUrl(file);
       }
-      if (!url) {
-        toast(`Could not read ${file.name}.`, "err");
+      if (!store) {
+        const small = file.size <= 1.6e6 ? await readAsDataUrl(file) : "";
+        if (!small) {
+          toast(`${file.name} needs a browser with local file storage.`, "err");
+          continue;
+        }
+        item.url = small;
+        pending.push(item);
         continue;
       }
-      pending.push({ name: file.name || "file", type: file.type || "", size: file.size || 0, isImage, url });
+      try {
+        item.key = await store.put(file, { name: item.name, type: item.type });
+      } catch (err) {
+        toast(`Could not save ${file.name}: ${err && err.message ? err.message : "storage error"}`, "err");
+        continue;
+      }
+      pending.push(item);
     }
     paintPending();
   }
@@ -953,8 +961,13 @@ render();
     return list
       .map((a) => {
         const name = escapeHtml(a.name || "file");
+        const src = a.key ? ` data-fkey="${a.key}"` : "";
         if (a.isVideo || /^video\//.test(a.type || "")) {
           const length = a.duration ? " · " + clock(a.duration) : "";
+          if (a.key) {
+            return `<div class="msg-video-wrap"><video class="msg-video"${src} controls playsinline preload="metadata"></video>` +
+              `<a class="file-chip"${src} download="${name}">🎥 <b>${name}</b><span>${humanSize(a.size)}${length}</span></a></div>`;
+          }
           const chip = a.url
             ? `<a class="file-chip" href="${a.url}" download="${name}">🎥 <b>${name}</b><span>${humanSize(a.size)}${length}</span></a>`
             : `<span class="file-chip">🎥 <b>${name}</b><span>${humanSize(a.size)}${length} · not kept</span></span>`;
@@ -964,8 +977,10 @@ render();
           return `<div class="msg-video-wrap">${player}${chip}</div>`;
         }
         if (a.isImage || /^image\//.test(a.type || "")) {
+          if (a.key) return `<a class="msg-attach"${src} download="${name}" target="_blank" rel="noopener"><img${src} alt="${name}"></a>`;
           return `<a class="msg-attach" href="${a.url}" download="${name}" target="_blank" rel="noopener"><img src="${a.url}" alt="${name}"></a>`;
         }
+        if (a.key) return `<a class="file-chip"${src} download="${name}">📄 <b>${name}</b><span>${humanSize(a.size)}</span></a>`;
         return `<a class="file-chip" href="${a.url}" download="${name}">📄 <b>${name}</b><span>${humanSize(a.size)}</span></a>`;
       })
       .join("");
@@ -1014,7 +1029,25 @@ render();
     if (window.PowerplayVideo) window.PowerplayVideo.stop("stopped");
   }
 
-  function finishVideo(meta) {
+  /* A finished video is saved into the browser database, so the chat keeps only a small key
+     and the file is still there after a reload. If storage refuses, it stays tab-only. */
+  function creditNote(list) {
+    const names = Array.isArray(list) ? list.filter(Boolean) : [];
+    if (!names.length) return "";
+    const shown = names.slice(0, 2).join("; ");
+    return `\n\nPhoto credit: ${shown}${names.length > 2 ? ` and ${names.length - 2} more` : ""}.`;
+  }
+
+  function keepVideo(meta, name) {
+    if (!window.PowerplayFiles || !window.PowerplayFiles.supported || !meta.blob) {
+      return Promise.resolve(null);
+    }
+    return window.PowerplayFiles.put(meta.blob, { name, type: meta.type, isVideo: true })
+      .then((key) => key || null)
+      .catch(() => null);
+  }
+
+  async function finishVideo(meta) {
     if (recBar) recBar.hidden = true;
     if (videoBtn) {
       videoBtn.classList.remove("is-recording");
@@ -1023,20 +1056,30 @@ render();
     if (input) input.placeholder = PLACEHOLDER;
     if (window.PowerplayChats && window.PowerplayChats.ensure) window.PowerplayChats.ensure();
     const atLimit = meta.reason === "limit";
-    const line = `Recorded **${clock(meta.seconds)}**${atLimit ? " — that is the 1-hour limit" : ""} · ${humanSize(meta.size)}.`;
-    addMessage("ai", `${line}
+    const name = videoFileName();
+    const key = await keepVideo(meta, name);
+    addMessage(
+      "ai",
+      `Recorded **${clock(meta.seconds)}**${atLimit ? " — that is the 1-hour limit" : ""} · ${humanSize(meta.size)}.
 
-Press play to watch it, or download the file. It lives in this tab only, so download it if you want to keep it.`, false, [
-      {
-        name: videoFileName(),
-        type: meta.type,
-        size: meta.size,
-        isVideo: true,
-        duration: meta.seconds,
-        url: meta.url,
-        transient: true,
-      },
-    ]);
+Press play to watch it, or download the file. ${
+        key ? "It is saved in this browser, so it is still here after a reload." : "It lives in this tab only, so download it if you want to keep it."
+      }`,
+      false,
+      [
+        Object.assign(
+          {
+            name,
+            type: meta.type,
+            size: meta.size,
+            isVideo: true,
+            duration: meta.seconds,
+            url: meta.url,
+          },
+          key ? { key } : { transient: true }
+        ),
+      ]
+    );
   }
 
   /* ---------- generate a video: the Architect writes the scenes and draws them ---------- */
@@ -1111,7 +1154,7 @@ Press play to watch it, or download the file. It lives in this tab only, so down
     const length = ask.seconds ? ` — about ${clock(ask.seconds)} long` : "";
     addMessage(
       "ai",
-      `Making a video about **${ask.topic}**${length}. First I write the scenes, then I draw and record them, which takes about as long as the video itself.`
+      `Making a video about **${ask.topic}**${length}. I write the scenes, paint a picture for each shot, then animate and record them — the recording takes about as long as the video itself.`
     );
 
     let built;
@@ -1129,12 +1172,20 @@ Press play to watch it, or download the file. It lives in this tab only, so down
       out = await V.render(board, {
         title: ask.topic,
         maxSeconds: 3600,
+        isCancelled: () => cancelled,
+        onImages: (done, count) => {
+          if (!count) return;
+          genFill.style.width = Math.round((done / count) * 22) + "%";
+          genLabel.textContent = done < count
+            ? `Painting the shots · ${done} of ${count}…`
+            : "Shots ready — animating…";
+        },
         onControl: (ctl) => {
           genCancelFn = ctl.cancel;
           if (cancelled) ctl.cancel();
         },
         onProgress: (frac, info) => {
-          genFill.style.width = Math.round(frac * 100) + "%";
+          genFill.style.width = Math.round(22 + frac * 78) + "%";
           genLabel.textContent = `Drawing scene ${info.index + 1} of ${info.total} · ${Math.max(
             0,
             Math.ceil(info.seconds - info.elapsed)
@@ -1168,24 +1219,32 @@ Press play to watch it, or download the file. It lives in this tab only, so down
     // the finished file is handed to the chat below, so its own URL stays alive
     out.url = window.URL.createObjectURL(out.blob);
     if (window.PowerplayChats && window.PowerplayChats.ensure) window.PowerplayChats.ensure();
+    const vidName = `powerplay-${slug(ask.topic)}.webm`;
+    const vidKey = await keepVideo(out, vidName);
     addMessage(
       "ai",
       `${built.offline ? "(The AI was unreachable, so I used a simple storyboard.) " : ""}Here is your video — **${out.title}**, ${
         out.scenes
-      } scenes, ${clock(out.seconds)}, ${humanSize(out.size)}.
+      } scenes${out.photos ? ` with ${out.photos} painted shot${out.photos === 1 ? "" : "s"}` : ""}, ${clock(
+        out.seconds
+      )}, ${humanSize(out.size)}.${creditNote(out.credits)}
 
-Press play, or download it. It lives in this tab only, so download it if you want to keep it.`,
+Press play, or download it. ${
+        vidKey ? "It is saved in this browser, so it is still here after a reload." : "It lives in this tab only, so download it if you want to keep it."
+      }`,
       false,
       [
-        {
-          name: `powerplay-${slug(ask.topic)}.webm`,
-          type: out.type,
-          size: out.size,
-          isVideo: true,
-          duration: out.seconds,
-          url: out.url,
-          transient: true,
-        },
+        Object.assign(
+          {
+            name: vidName,
+            type: out.type,
+            size: out.size,
+            isVideo: true,
+            duration: out.seconds,
+            url: out.url,
+          },
+          vidKey ? { key: vidKey } : { transient: true }
+        ),
       ]
     );
   }
@@ -1300,6 +1359,25 @@ Press play, or download it. It lives in this tab only, so download it if you wan
     return safe;
   }
 
+  /* Attachments are only keys in the chat: fill in the real file once it loads. */
+  function hydrateFiles(root) {
+    if (!root || !window.PowerplayFiles) return;
+    root.querySelectorAll("[data-fkey]").forEach((el) => {
+      const key = el.getAttribute("data-fkey");
+      window.PowerplayFiles.url(key).then((url) => {
+        if (url) {
+          if (el.tagName === "A") el.href = url;
+          else el.src = url;
+          return;
+        }
+        el.classList.add("is-missing-file");
+        el.setAttribute("title", "This file was saved in another browser and is not on this device");
+        const note = el.parentElement && el.parentElement.querySelector(".file-chip span");
+        if (note && !/not on this device/.test(note.textContent)) note.textContent += " · not on this device";
+      });
+    });
+  }
+
   function addMessage(role, text, animate, attachments) {
     const files = Array.isArray(attachments) ? attachments : [];
     const wrap = document.createElement("div");
@@ -1308,6 +1386,7 @@ Press play, or download it. It lives in this tab only, so download it if you wan
       <span class="msg-avatar">${role === "me" ? "YOU" : "AI"}</span>
       <div class="bubble">${formatMessage(text)}${attachmentsHtml(files)}</div>`;
     chatLog.appendChild(wrap);
+    hydrateFiles(wrap);
     chatLog.scrollTop = chatLog.scrollHeight;
     if (!restoring && window.PowerplayChats) {
       window.PowerplayChats.record(role === "me" ? "me" : "ai", text, files);

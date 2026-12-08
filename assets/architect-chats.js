@@ -123,7 +123,7 @@
       if (role !== "me") return;
       chat = create(owner);
     }
-    const files = Array.isArray(attachments) ? attachments.filter((a) => a && a.url) : [];
+    const files = Array.isArray(attachments) ? attachments.filter((a) => a && (a.url || a.key)) : [];
     const message = { role, text: String(text || "") };
     if (files.length) message.attachments = files.map((a) => {
       const out = {
@@ -138,7 +138,8 @@
         out.isVideo = true;
         out.duration = Number(a.duration) || 0;
       }
-      if (!a.transient) out.url = String(a.url);
+      if (a.key) out.key = String(a.key);
+      if (a.url && !a.transient) out.url = String(a.url);
       return out;
     });
     chat.messages.push(message);

@@ -182,11 +182,12 @@
         sub: String(s.sub || "").slice(0, 160),
         seconds: clamp(Number(s.seconds) || 4, 1.5, 20),
         palette: PALETTES[i % PALETTES.length],
+        image: String(s.image || "").replace(/[\r\n]+/g, " ").slice(0, 180),
       }));
     if (!scenes.length) {
       scenes.push(
-        { headline: String(fallbackTitle || "A POWERPLAY video").slice(0, 90), sub: "Made by the Architect", seconds: 4, palette: PALETTES[0] },
-        { headline: "Thanks for watching", sub: "POWERPLAY Studio", seconds: 3, palette: PALETTES[1] }
+        { headline: String(fallbackTitle || "A POWERPLAY video").slice(0, 90), sub: "Made by the Architect", seconds: 4, palette: PALETTES[0], image: "" },
+        { headline: "Thanks for watching", sub: "POWERPLAY Studio", seconds: 3, palette: PALETTES[1], image: "" }
       );
     }
     return {
@@ -260,8 +261,278 @@
     }
   }
 
+  /* ---------- real pictures: each scene gets an AI-drawn photograph ---------- */
+  const IMG_BASE = "https://image.pollinations.ai/prompt/";
+  const STYLE = ", cinematic photograph, dramatic lighting, shallow depth of field, high detail, no text, no words, no letters, no watermark";
+
+  function imageUrl(prompt, seed) {
+    const text = encodeURIComponent(String(prompt || "abstract light and motion").slice(0, 220) + STYLE);
+    return `${IMG_BASE}${text}?width=1280&height=720&nologo=true&seed=${seed}`;
+  }
+
+  /* Images are fetched as bytes and shown from a local blob: that keeps the canvas clean,
+     so the recording never fails with a tainted-canvas error, whatever host the picture is on. */
+  function fetchImage(url, timeoutMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs || 22000);
+      fetch(url, { mode: "cors" })
+        .then((res) => (res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (!blob || !/^image\//.test(blob.type)) return finish(null);
+          const img = new Image();
+          img.onload = () => finish(img.naturalWidth ? img : null);
+          img.onerror = () => finish(null);
+          img.src = URL.createObjectURL(blob);
+        })
+        .catch(() => finish(null));
+    });
+  }
+
+  /* A picture from the free image service, when it is answering. */
+  async function aiPhoto(prompt, seed) {
+    const img = await fetchImage(imageUrl(prompt, seed), 16000);
+    return img ? { img, credit: "" } : null;
+  }
+
+  /* Otherwise a real photograph from Wikimedia Commons, limited to files that are
+     public domain or CC0, so a video made here never needs a credit line. */
+  const COMMONS = "https://commons.wikimedia.org/w/api.php";
+  const WORD_SKIP = new Set(
+    "the a an of in on at under over with and or to for from by is are was were his her their its into behind above below near very wide close closeup shot scene view image picture frame cinematic photograph photo dramatic lighting light mood colour color depth field shallow high detail details blurred blur sharp".split(
+      " "
+    )
+  );
+
+  function keywords(text, max) {
+    const words = String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !WORD_SKIP.has(w));
+    return Array.from(new Set(words)).slice(0, max || 6).join(" ");
+  }
+
+  function plain(html) {
+    return String(html || "")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /* Free-to-use files only: public domain, CC0, or a Creative Commons licence that
+     allows reuse with a credit. The credit is drawn small on the shot itself. */
+  function licenceOf(meta) {
+    const short = plain(meta && meta.LicenseShortName && meta.LicenseShortName.value);
+    const code = plain(meta && meta.License && meta.License.value).toLowerCase();
+    const low = short.toLowerCase();
+    const ok = /^(cc0|pdm|public domain|cc by)/.test(low) || /^(cc0|pd|cc-by)/.test(code);
+    if (!ok) return null;
+    const who = plain(meta && meta.Artist && meta.Artist.value).slice(0, 60);
+    const needs = /^cc by/i.test(short) || /^cc-by/.test(code);
+    const credit = needs ? [who || "Wikimedia Commons", short || "CC", "Wikimedia Commons"].filter(Boolean).join(" · ") : "";
+    return { credit };
+  }
+
+  async function commonsPhoto(text) {
+    const full = keywords(text, 6);
+    if (!full) return null;
+    const tries = [full];
+    [4, 3, 2].forEach((n) => {
+      const q = keywords(text, n);
+      if (q && tries.indexOf(q) < 0) tries.push(q);
+    });
+    for (const term of tries) {
+      const img = await commonsSearch(term);
+      if (img) return img;
+    }
+    return null;
+  }
+
+  async function commonsSearch(term) {
+    const params = new URLSearchParams({
+      action: "query",
+      format: "json",
+      origin: "*",
+      generator: "search",
+      gsrsearch: `filetype:bitmap ${term}`,
+      gsrnamespace: "6",
+      gsrlimit: "20",
+      prop: "imageinfo",
+      iiprop: "url|size|extmetadata",
+      iiurlwidth: "1280",
+    });
+    let data;
+    try {
+      const res = await fetch(`${COMMONS}?${params.toString()}`, { mode: "cors" });
+      if (!res.ok) return null;
+      data = await res.json();
+    } catch (err) {
+      return null;
+    }
+    const pages = data && data.query && data.query.pages ? Object.values(data.query.pages) : [];
+    pages.sort((a, b) => (a.index || 0) - (b.index || 0));
+    for (const page of pages) {
+      const info = page.imageinfo && page.imageinfo[0];
+      if (!info) continue;
+      const licence = licenceOf(info.extmetadata);
+      if (!licence) continue;
+      const w = info.thumbwidth || info.width || 0;
+      const h = info.thumbheight || info.height || 0;
+      const name = String(page.title || "");
+      if (w < 900 || h < 400 || w / Math.max(h, 1) < 1.25) continue;
+      if (/logo|icon|diagram|map|chart|seal|coat of arms|sign|poster|cover/i.test(name)) continue;
+      const img = await fetchImage(info.thumburl || info.url);
+      if (img) return { img, credit: licence.credit };
+    }
+    return null;
+  }
+
+  async function loadPhoto(prompt, seed) {
+    if (!prompt) return null;
+    const drawn = await aiPhoto(prompt, seed);
+    if (drawn) return drawn;
+    return commonsPhoto(prompt);
+  }
+
+  function mulberry(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a += 0x6d2b79f5;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const DUST = (() => {
+    const r = mulberry(11);
+    const out = [];
+    for (let i = 0; i < 54; i++) {
+      out.push({ x: r(), y: r(), size: 0.5 + r() * 2.4, speed: 0.012 + r() * 0.05, alpha: 0.12 + r() * 0.4 });
+    }
+    return out;
+  })();
+
+  function drawCover(ctx, img, scale, dx, dy) {
+    const iw = img.naturalWidth || img.width || 1;
+    const ih = img.naturalHeight || img.height || 1;
+    const base = Math.max(W / iw, H / ih);
+    const w = iw * base * scale;
+    const h = ih * base * scale;
+    ctx.drawImage(img, (W - w) / 2 + dx, (H - h) / 2 + dy, w, h);
+  }
+
+  function drawPhotoScene(ctx, photo, scene, index, total, local, progress, stamp) {
+    const t = clamp(local / Math.max(scene.seconds, 0.1), 0, 1);
+    // slow push in with a gentle drift: the picture is alive, not a slide
+    const zoom = 1.06 + 0.11 * t;
+    drawCover(ctx, photo, zoom, Math.cos(t * 2.2) * 16, -18 * t);
+
+    // bottom scrim so the words stay readable over any photo
+    const g = ctx.createLinearGradient(0, H * 0.35, 0, H);
+    g.addColorStop(0, "rgba(4,8,16,0)");
+    g.addColorStop(0.55, "rgba(4,8,16,.72)");
+    g.addColorStop(1, "rgba(4,8,16,.94)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, H * 0.35, W, H * 0.65);
+
+    // a slow light sweep across the frame
+    const sweep = ((local * 0.22) % 1.6) - 0.3;
+    const sx = sweep * W;
+    const lg = ctx.createLinearGradient(sx - 220, 0, sx + 220, H * 0.6);
+    lg.addColorStop(0, "rgba(255,255,255,0)");
+    lg.addColorStop(0.5, rgba(scene.palette[2], 0.1));
+    lg.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = lg;
+    ctx.fillRect(0, 0, W, H);
+
+    // floating dust
+    ctx.save();
+    DUST.forEach((d) => {
+      const y = ((d.y - local * d.speed) % 1 + 1) % 1;
+      ctx.globalAlpha = d.alpha * (0.6 + 0.4 * Math.sin(local * 2 + d.x * 9));
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(d.x * W, y * H, d.size, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+
+    // brand + accent bar
+    ctx.fillStyle = rgba(scene.palette[2], 0.95);
+    ctx.fillRect(80, 66, 44, 5);
+    ctx.fillStyle = "rgba(255,255,255,.62)";
+    ctx.font = '700 17px "Inter", "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = "left";
+    ctx.fillText("POWERPLAY", 136, 76);
+    ctx.fillStyle = "rgba(255,255,255,.34)";
+    ctx.font = '500 14px "Inter", "Segoe UI", Arial, sans-serif';
+    ctx.fillText(`${index + 1} / ${total}`, 136, 96);
+
+    const head = scene.headline || "";
+    const headSize = fitText(ctx, head, 940, 78, "800");
+    ctx.font = `800 ${headSize}px "Inter", "Segoe UI", Arial, sans-serif`;
+    const lines = wrap(ctx, head, 940, 2);
+    const bottom = H - 132;
+    const subSize = 28;
+    const subLines = scene.sub ? wrap(ctx, scene.sub, 900, 2) : [];
+    const subBlock = subLines.length * (subSize + 12);
+    let y = bottom - subBlock - lines.length * headSize * 1.06;
+    ctx.fillStyle = "#ffffff";
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.65)";
+    ctx.shadowBlur = 22;
+    lines.forEach((ln) => {
+      ctx.fillText(ln, 80, y + headSize * 0.86);
+      y += headSize * 1.06;
+    });
+    ctx.restore();
+    if (subLines.length) {
+      ctx.font = `400 ${subSize}px "Inter", "Segoe UI", Arial, sans-serif`;
+      ctx.fillStyle = "rgba(255,255,255,.86)";
+      subLines.forEach((ln, i) => ctx.fillText(ln, 80, y + subSize + 10 + i * (subSize + 12)));
+    }
+
+    // progress rail
+    ctx.fillStyle = "rgba(255,255,255,.18)";
+    ctx.fillRect(80, H - 58, W - 160, 5);
+    ctx.fillStyle = rgba(scene.palette[2], 0.95);
+    ctx.fillRect(80, H - 58, (W - 160) * clamp(progress, 0, 1), 5);
+    if (scene.credit) {
+      ctx.fillStyle = "rgba(255,255,255,.34)";
+      ctx.font = '400 11px "Inter", "Segoe UI", Arial, sans-serif';
+      ctx.fillText(String(scene.credit).slice(0, 96), 80, H - 74);
+    }
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(255,255,255,.4)";
+    ctx.font = '500 15px "Inter", "Segoe UI", Arial, sans-serif';
+    ctx.fillText(stamp, W - 80, H - 74);
+    ctx.textAlign = "left";
+  }
+
   function drawFrame(ctx, board, total, elapsed, index, local, progress, stamp) {
     const scene = board.scenes[index];
+    if (scene.photo) {
+      drawPhotoScene(ctx, scene.photo, scene, index, board.scenes.length, local, progress, stamp);
+      // fade in and out of each shot so cuts land softly
+      const fade = Math.min(clamp(local / 0.55, 0, 1), clamp((scene.seconds - local) / 0.45, 0, 1));
+      if (fade < 1) {
+        ctx.fillStyle = `rgba(0,0,0,${1 - fade})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+      return;
+    }
     const inT = clamp(local / 0.5, 0, 1);
     drawBackground(ctx, scene.palette, elapsed, index);
 
@@ -326,6 +597,46 @@
       return true;
     });
     const total = board.scenes.reduce((n, s) => n + s.seconds, 0);
+
+    /* Each shot gets a real picture. Three at a time keeps the free image service happy. */
+    const isCancelled = typeof o.isCancelled === "function" ? o.isCancelled : () => false;
+    const onImages = typeof o.onImages === "function" ? o.onImages : null;
+    const wanted = board.scenes.map((s, i) => (s.image ? i : -1)).filter((i) => i >= 0);
+    const credits = [];
+    let got = 0;
+    let cursor = 0;
+    const paintNext = async () => {
+      while (cursor < wanted.length) {
+        if (isCancelled()) return;
+        const i = wanted[cursor++];
+        const photo = await loadPhoto(board.scenes[i].image, 2000 + i * 131);
+        if (isCancelled()) return;
+        if (photo && photo.img) {
+          board.scenes[i].photo = photo.img;
+          board.scenes[i].credit = photo.credit || "";
+          if (photo.credit && credits.indexOf(photo.credit) < 0) credits.push(photo.credit);
+          got++;
+        }
+        if (onImages) onImages(cursor, wanted.length);
+      }
+    };
+    if (wanted.length && onImages) onImages(0, wanted.length);
+    await Promise.all([paintNext(), paintNext(), paintNext()]);
+    // a shot whose own words found nothing borrows a picture from the video's subject
+    const spare = board.title || (board.scenes[0] && board.scenes[0].headline) || "";
+    for (let i = 0; i < board.scenes.length && spare && !isCancelled(); i++) {
+      if (board.scenes[i].photo || !board.scenes[i].image) continue;
+      const photo = await loadPhoto(spare, 4000 + i * 97);
+      if (photo && photo.img) {
+        board.scenes[i].photo = photo.img;
+        board.scenes[i].credit = photo.credit || "";
+        if (photo.credit && credits.indexOf(photo.credit) < 0) credits.push(photo.credit);
+        got++;
+      }
+    }
+    if (isCancelled()) {
+      return { cancelled: true, blob: null, url: "", size: 0, seconds: 0, title: board.title, scenes: board.scenes.length, photos: got, credits };
+    }
 
     const canvas = document.createElement("canvas");
     canvas.width = W;
@@ -442,6 +753,8 @@
       type: blob.type || "video/webm",
       seconds,
       cancelled,
+      photos: got,
+      credits,
       title: board.title,
       scenes: board.scenes.length,
       cancel: api.cancel,
@@ -454,5 +767,7 @@
     maxSeconds: () => MAX_SECONDS,
     palettes: PALETTES,
     sleep,
+    photo: loadPhoto,
+    keywords,
   };
 })();
