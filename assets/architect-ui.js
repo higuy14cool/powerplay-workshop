@@ -1138,6 +1138,94 @@ Press play to watch it, or download the file. ${
 
   const PAUSE_LABEL = "Paused — come back to this screen to finish. Nothing is lost.";
 
+  // "animate this picture": their own image, moved. Nothing invented.
+  async function startPhotoVideo(item, seconds) {
+    if (generating) return;
+    generating = true;
+    busy = true;
+    const total = Math.min(60, Math.max(2, Number(seconds) || 8));
+    genBar.hidden = false;
+    genFill.style.width = "0%";
+    genLabel.textContent = `Opening ${item.name}…`;
+    let cancelled = false;
+    genCancelFn = () => {
+      cancelled = true;
+    };
+    keepAwake();
+    let src = "";
+    let out;
+    try {
+      const blob = await fileBlob(item);
+      if (!blob) throw new Error("missing");
+      src = URL.createObjectURL(blob);
+      genLabel.textContent = `Animating ${item.name} · ${clock(total)}…`;
+      const V = window.PowerplayVideoGen;
+      out = await V.animatePhoto(src, {
+        seconds: total,
+        isCancelled: () => cancelled,
+        onControl: (ctl) => {
+          genCancelFn = ctl.cancel;
+          if (cancelled) ctl.cancel();
+        },
+        onPause: (on) => {
+          genLabel.textContent = on ? PAUSE_LABEL : "Carrying on…";
+          if (!on) keepAwake();
+        },
+        onProgress: (frac, info) => {
+          genFill.style.width = Math.round(frac * 100) + "%";
+          genLabel.textContent = `Animating ${item.name} · ${clock(info.elapsed)} of ${clock(info.total)}…`;
+        },
+      });
+    } catch (err) {
+      if (src) URL.revokeObjectURL(src);
+      genBar.hidden = true;
+      generating = false;
+      genCancelFn = null;
+      busy = false;
+      return addMessage("ai", "I couldn't animate that picture — send it again as a PNG, JPG or WebP and I'll have another go.");
+    }
+    if (src) URL.revokeObjectURL(src);
+    genBar.hidden = true;
+    generating = false;
+    genCancelFn = null;
+    busy = false;
+    if (cancelled || out.cancelled) {
+      try {
+        URL.revokeObjectURL(out.url);
+      } catch (err) {
+        /* nothing to free */
+      }
+      return addMessage("ai", "Stopped — nothing was kept. Ask again and I'll animate the picture.");
+    }
+    try {
+      URL.revokeObjectURL(out.url);
+    } catch (err) {
+      /* nothing to free */
+    }
+    out.url = window.URL.createObjectURL(out.blob);
+    if (window.PowerplayChats && window.PowerplayChats.ensure) window.PowerplayChats.ensure();
+    const base = String(item.name || "picture").replace(/\.[a-z0-9]+$/i, "");
+    const name = `powerplay-${slug(base)}-motion.webm`;
+    const key = await keepVideo(out, name);
+    addMessage(
+      "ai",
+      `Here is your picture, moving — **${item.name}**, ${clock(out.seconds)}, ${humanSize(out.size)}. It is your own image, unchanged: ${
+        out.tall ? "it slides down the sheet so each panel gets its turn" : "a slow push in, nothing else"
+      }. No new scenes and no added text.
+
+Press play, or download it. ${
+        key ? "It is saved in this browser, so it is still here after a reload." : "It lives in this tab only, so download it if you want to keep it."
+      }`,
+      false,
+      [
+        Object.assign(
+          { name, type: out.type, size: out.size, isVideo: true, duration: out.seconds, url: out.url },
+          key ? { key } : { transient: true }
+        ),
+      ]
+    );
+  }
+
   async function startVideoGeneration(ask) {
     const V = window.PowerplayVideoGen;
     const S = window.PowerplayVideoScript;
@@ -1276,6 +1364,50 @@ Press play, or download it. ${
 
   function videoFileOf(files) {
     return (files || []).find((f) => f && (f.isVideo || /^video\//.test(f.type || ""))) || null;
+  }
+
+  function imageFileOf(files) {
+    return (
+      (files || []).find((f) => f && (f.isImage || /^image\//.test(f.type || "") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name || ""))) ||
+      null
+    );
+  }
+
+  // "animate this picture", "make a video out of this photo" — the picture they sent, moved.
+  const MOTION_VERB =
+    /\b(animat\w*|motion|moving|move it|bring (it|this|that|them) to life|zoom|pan|slideshow|slide ?show)\b/i;
+  function wantsPhotoMotion(text) {
+    const t = String(text || "").trim();
+    if (!t || t.length > 240) return false;
+    if (/\b(record|screen|tab|window)\b/i.test(t)) return false;
+    if (MOTION_VERB.test(t)) return true;
+    return /\b(video|clip|animation)\b/i.test(t) && /\b(this|that|it|these|the|my|our)\s+(picture|pictures|photo|photos|image|images|sheet|panels?|storyboard)\b/i.test(t);
+  }
+
+  // A picture sent in an earlier message can still be animated by the next one.
+  // "the first picture" means the oldest one still in view, not the newest.
+  function recentImage(text) {
+    const C = window.PowerplayChats;
+    if (!C || !C.list) return null;
+    const chat = C.list()[0];
+    if (!chat || !Array.isArray(chat.messages)) return null;
+    const msgs = chat.messages;
+    const from = Math.max(0, msgs.length - 8);
+    const found = [];
+    for (let i = msgs.length - 1; i >= from; i--) {
+      const atts = msgs[i].attachments || [];
+      for (let j = atts.length - 1; j >= 0; j--) {
+        const a = atts[j];
+        if (!a || !(a.key || a.url)) continue;
+        if (a.isVideo || /^video\//.test(a.type || "")) continue;
+        if (!(a.isImage || /^image\//.test(a.type || "") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(a.name || ""))) continue;
+        let after = 0;
+        for (let k = i + 1; k < msgs.length; k++) if (msgs[k].role === "me") after++;
+        found.push({ item: a, last: after <= 1 });
+      }
+    }
+    if (!found.length) return null;
+    return /\bfirst\b/i.test(String(text || "")) ? found[found.length - 1] : found[0];
   }
 
   // People often send the clip first and say what to do with it in the next message.
@@ -2082,6 +2214,18 @@ Press play, or download it. ${
     autoGrow();
     showTyping();
 
+    // A picture they sent, asked to move: animate THAT picture, do not invent a film.
+    const attachedPhoto = imageFileOf(files);
+    if (wantsPhotoMotion(trimmed)) {
+      const recent = attachedPhoto ? null : recentImage(trimmed);
+      const photo = attachedPhoto || (recent && recent.item);
+      if (photo) {
+        hideTyping();
+        startPhotoVideo(photo, secondsAsk(trimmed));
+        return;
+      }
+    }
+
     const genAsk = parseVideoGenAsk(trimmed);
     if (genAsk) {
       hideTyping();
@@ -2115,11 +2259,16 @@ Tell me what to do with it and I edit it here — “cut the first 3 seconds”,
           busy = false;
           return;
         }
+        const photo = imageFileOf(files);
         addMessage(
           "ai",
-          `Got ${files.length === 1 ? "your file" : "your files"}: **${names}**.
+          photo
+            ? `Got your picture: **${names}**.
 
-I can't open photos or documents on my own yet — tell me in a line what you want done with ${files.length === 1 ? "it" : "them"} (“make a shop like this screenshot”, “put this text into the game”) and I'll build it.`
+Say “animate this picture” and I turn it into a video from that picture itself — no invented scenes, no added text (8 seconds unless you name a length, up to 60). Or tell me what else you want done with it in a line (“make a shop like this screenshot”, “put this text into the game”) and I'll build it.`
+            : `Got ${files.length === 1 ? "your file" : "your files"}: **${names}**.
+
+I can't open documents on my own yet — tell me in a line what you want done with ${files.length === 1 ? "it" : "them"} (“make a shop like this screenshot”, “put this text into the game”) and I'll build it.`
         );
         busy = false;
       }, 200);

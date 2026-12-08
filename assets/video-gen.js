@@ -790,8 +790,160 @@
     };
   }
 
+  // Animating a picture the person sent: their own photo, moved. No invented scenes.
+  async function animatePhoto(src, o = {}) {
+    if (typeof MediaRecorder === "undefined") throw new Error("This browser can't record video — try Chrome or Edge.");
+    const url = typeof src === "string" ? src : URL.createObjectURL(src);
+    const img = new Image();
+    img.src = url;
+    await new Promise((ok, no) => {
+      if (img.complete && img.naturalWidth) return ok();
+      img.onload = ok;
+      img.onerror = () => no(new Error("That picture could not be opened."));
+    });
+
+    const seconds = clamp(Number(o.seconds) || 8, 2, 60);
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const iw = img.naturalWidth || W;
+    const ih = img.naturalHeight || H;
+
+    const draw = (elapsed) => {
+      const p = Math.min(1, Math.max(0, elapsed / seconds));
+      ctx.fillStyle = "#0b0f14";
+      ctx.fillRect(0, 0, W, H);
+      if (ih / iw > 1.15) {
+        // a tall sheet: fit the width and slide down it, so every panel is seen
+        const scale = W / iw;
+        const fullH = ih * scale;
+        const y = -(fullH - H) * p;
+        ctx.drawImage(img, 0, y, W, fullH);
+      } else {
+        // an ordinary photo: a slow push in with a gentle drift
+        const zoom = 1 + 0.06 * p;
+        const scale = Math.max(W / iw, H / ih) * zoom;
+        const dw = iw * scale;
+        const dh = ih * scale;
+        ctx.drawImage(img, (W - dw) / 2, (H - dh) * (0.5 - 0.12 * p), dw, dh);
+      }
+    };
+
+    const stream = canvas.captureStream(FPS);
+    const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find(
+      (t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)
+    );
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4000000 } : { videoBitsPerSecond: 4000000 });
+    const chunks = [];
+    rec.ondataavailable = (e) => {
+      if (e.data && e.data.size) chunks.push(e.data);
+    };
+    const done = new Promise((resolve) => {
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        resolve();
+      };
+    });
+
+    let stopped = false;
+    let cancelled = false;
+    let paused = false;
+    let pausedAt = 0;
+    let raf = 0;
+    let startedAt = performance.now();
+
+    const frame = () => {
+      if (stopped || paused) return;
+      const elapsed = (performance.now() - startedAt) / 1000;
+      draw(Math.min(elapsed, seconds));
+      if (o.onProgress) o.onProgress(Math.min(1, elapsed / seconds), { elapsed: Math.min(elapsed, seconds), total: seconds });
+      if (elapsed >= seconds) {
+        stop();
+        return;
+      }
+      raf = requestAnimationFrame(frame);
+    };
+
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      cancelAnimationFrame(raf);
+      try {
+        if (rec.state !== "inactive") rec.stop();
+      } catch (err) {
+        /* already closing */
+      }
+    }
+
+    // Leaving the screen stops animation frames, which would record black.
+    const onVisibility = () => {
+      if (stopped) return;
+      try {
+        if (document.hidden) {
+          if (paused) return;
+          paused = true;
+          pausedAt = performance.now();
+          cancelAnimationFrame(raf);
+          if (rec.state === "recording") rec.pause();
+          if (o.onPause) o.onPause(true);
+          return;
+        }
+        if (!paused) return;
+        paused = false;
+        startedAt += performance.now() - pausedAt;
+        if (rec.state === "paused") rec.resume();
+        if (o.onPause) o.onPause(false);
+        raf = requestAnimationFrame(frame);
+      } catch (err) {
+        /* a recorder that is closing cannot be held */
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    if (o.onControl) {
+      o.onControl({
+        total: seconds,
+        cancel: () => {
+          cancelled = true;
+          stop();
+        },
+      });
+    }
+
+    draw(0);
+    rec.start(1000);
+    raf = requestAnimationFrame(frame);
+    await done;
+
+    let blob = new Blob(chunks, { type: mime || "video/webm" });
+    const took = Math.round((performance.now() - startedAt) / 100) / 10;
+    if (!cancelled) {
+      try {
+        const patched = patchDuration(new Uint8Array(await blob.arrayBuffer()), seconds * 1000);
+        if (patched) blob = new Blob([patched], { type: blob.type });
+      } catch (err) {
+        /* a file without a duration still plays */
+      }
+    }
+    return {
+      blob,
+      url: URL.createObjectURL(blob),
+      size: blob.size,
+      type: blob.type || "video/webm",
+      seconds,
+      took,
+      cancelled,
+      width: W,
+      height: H,
+      tall: ih / iw > 1.15,
+    };
+  }
+
   window.PowerplayVideoGen = {
     render,
+    animatePhoto,
     cleanStoryboard,
     maxSeconds: () => MAX_SECONDS,
     palettes: PALETTES,
