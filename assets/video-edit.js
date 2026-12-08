@@ -27,6 +27,31 @@
     return !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
   }
 
+  /* A phone clip or a browser recording can report no length until the player is
+     asked to seek past the end; asking once makes the real length appear. */
+  function knownDuration(el) {
+    if (Number.isFinite(el.duration) && el.duration > 0) return Promise.resolve(el.duration);
+    return new Promise((resolve) => {
+      let done = false;
+      const check = () => {
+        if (Number.isFinite(el.duration) && el.duration > 0) finish();
+      };
+      const finish = () => {
+        if (done) return;
+        done = true;
+        el.removeEventListener("durationchange", check);
+        resolve(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
+      };
+      el.addEventListener("durationchange", check);
+      try {
+        el.currentTime = 1e101;
+      } catch (err) {
+        /* it reports nothing at all */
+      }
+      setTimeout(finish, 2500);
+    });
+  }
+
   function loadVideo(blob) {
     return new Promise((resolve, reject) => {
       const el = document.createElement("video");
@@ -38,8 +63,9 @@
       el.addEventListener("error", fail, { once: true });
       el.addEventListener(
         "loadedmetadata",
-        () => {
+        async () => {
           if (!el.videoWidth) return fail();
+          await knownDuration(el);
           resolve(el);
         },
         { once: true }
@@ -211,7 +237,7 @@
     if (!supported()) throw new Error("This browser cannot edit video — try Chrome or Edge.");
     const el = await loadVideo(blob);
     const plan = cleanPlan(rawPlan, {
-      duration: el.duration,
+      duration: Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 600,
       width: el.videoWidth,
       height: el.videoHeight,
     });
@@ -348,5 +374,5 @@
     };
   }
 
-  window.PowerplayVideoEdit = { apply, cleanPlan, supported, supportedMime: pickMime };
+  window.PowerplayVideoEdit = { apply, cleanPlan, supported, supportedMime: pickMime, durationOf: knownDuration };
 })();

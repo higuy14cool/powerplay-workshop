@@ -1288,13 +1288,16 @@ Press play, or download it. ${
       };
       el.addEventListener(
         "loadedmetadata",
-        () =>
+        async () => {
+          const ED = window.PowerplayVideoEdit;
+          const length = ED && ED.durationOf ? await ED.durationOf(el) : el.duration;
           finish({
-            duration: Number.isFinite(el.duration) ? el.duration : 0,
+            duration: Number.isFinite(length) ? length : 0,
             width: el.videoWidth,
             height: el.videoHeight,
             hasAudio: true,
-          }),
+          });
+        },
         { once: true }
       );
       el.addEventListener("error", () => finish(null), { once: true });
