@@ -447,6 +447,10 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
     <label class="field" id="aiBaseRow" hidden><span>Address</span>
       <input id="aiBase" type="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://your-server/v1/chat/completions">
     </label>
+    <label class="field"><span>fal.ai API key — for real AI video (Wan models)</span>
+      <input id="falKey" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="fal.ai key…">
+    </label>
+    <p class="hint-small">Optional. With a fal.ai key saved, &ldquo;generate a video&rdquo; and &ldquo;animate this picture&rdquo; are made by fal.ai&rsquo;s Wan models &mdash; real motion, a few seconds long, charged to your fal.ai balance. Without one, the built-in canvas films and picture animation are used instead. The key stays in this browser and is sent only to fal.ai.</p>
     <p class="hint-small" id="aiState"></p>
     <div class="form-actions">
       <button class="btn btn-ghost" type="button" id="aiTest">Test it</button>
@@ -798,6 +802,7 @@ if ("serviceWorker" in navigator && location.protocol !== "file:") {
 <script src="assets/video-gen.js"></script>
 <script src="assets/architect-video-ai.js"></script>
 <script src="assets/video-edit.js"></script>
+<script src="assets/fal-video.js"></script>
 <script src="assets/video-edit-ai.js"></script>
 <script src="assets/ai.js"></script>
 <script src="assets/github-sync.js"></script>

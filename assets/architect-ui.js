@@ -1139,7 +1139,29 @@ Press play to watch it, or download the file. ${
   const PAUSE_LABEL = "Paused — come back to this screen to finish. Nothing is lost.";
 
   // "animate this picture": their own image, moved. Nothing invented.
-  async function startPhotoVideo(item, seconds) {
+  async function finishFalVideo(out, fileName, intro) {
+    const meta = await probeVideo(out.blob).catch(() => null);
+    const seconds = out.seconds || (meta && meta.duration) || 0;
+    if (window.PowerplayChats && window.PowerplayChats.ensure) window.PowerplayChats.ensure();
+    const key = await keepVideo(out, fileName);
+    addMessage(
+      "ai",
+      `${intro} ${clock(seconds)}, ${humanSize(out.blob.size)}. Made by fal.ai's Wan model — real generated motion in a few seconds, charged to the fal.ai balance.
+
+Press play, or download it. ${
+        key ? "It is saved in this browser, so it is still here after a reload." : "It lives in this tab only, so download it if you want to keep it."
+      }`,
+      false,
+      [
+        Object.assign(
+          { name: fileName, type: out.type || "video/mp4", size: out.blob.size, isVideo: true, duration: seconds, url: out.url },
+          key ? { key } : { transient: true }
+        ),
+      ]
+    );
+  }
+
+  async function startPhotoVideo(item, seconds, askText) {
     if (generating) return;
     generating = true;
     busy = true;
@@ -1152,6 +1174,47 @@ Press play to watch it, or download the file. ${
       cancelled = true;
     };
     keepAwake();
+    let falNote = "";
+    const FAL = window.PowerplayFalVideo;
+    if (FAL && FAL.ready()) {
+      try {
+        const blob0 = await fileBlob(item);
+        if (!blob0) throw new Error("missing picture");
+        const dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = rej;
+          r.readAsDataURL(blob0);
+        });
+        genLabel.textContent = `Sending ${item.name} to fal.ai (Wan)…`;
+        const out0 = await FAL.generateImage(dataUrl, String(askText || "").trim(), {
+          isCancelled: () => cancelled,
+          onProgress: (frac, label) => {
+            genFill.style.width = Math.round(frac * 100) + "%";
+            genLabel.textContent = label || "Generating on fal.ai…";
+          },
+        });
+        if (cancelled || out0.cancelled) {
+          genBar.hidden = true;
+          generating = false;
+          genCancelFn = null;
+          busy = false;
+          return addMessage("ai", "Stopped — nothing was kept. Ask again and I'll animate the picture.");
+        }
+        genBar.hidden = true;
+        generating = false;
+        genCancelFn = null;
+        busy = false;
+        await finishFalVideo(
+          out0,
+          `powerplay-${slug(String(item.name || "picture").replace(/\.[a-z0-9]+$/i, ""))}-wan-motion.mp4`,
+          `Here is your picture, brought to life by fal.ai's Wan model — **${item.name}**,`
+        );
+        return;
+      } catch (err) {
+        falNote = err && err.message ? err.message : "fal.ai failed";
+      }
+    }
     let src = "";
     let out;
     try {
@@ -1209,7 +1272,7 @@ Press play to watch it, or download the file. ${
     const key = await keepVideo(out, name);
     addMessage(
       "ai",
-      `Here is your picture, moving — **${item.name}**, ${clock(out.seconds)}, ${humanSize(out.size)}. It is your own image, unchanged: ${
+      `${falNote ? `fal.ai couldn't (${falNote}), so here is the built-in version instead.\n\n` : ""}Here is your picture, moving — **${item.name}**, ${clock(out.seconds)}, ${humanSize(out.size)}. It is your own image, unchanged: ${
         out.tall ? "it slides down the sheet so each panel gets its turn" : "a slow push in, nothing else"
       }. No new scenes and no added text.
 
@@ -1250,10 +1313,39 @@ Press play, or download it. ${
       genLabel.textContent = "Stopping…";
       if (genCancelFn) genCancelFn();
     };
+    let falNote = "";
+    const FAL = window.PowerplayFalVideo;
+    if (FAL && FAL.ready()) {
+      try {
+        genLabel.textContent = "Sending the prompt to fal.ai (Wan)…";
+        const outF = await FAL.generateText(ask.topic, {
+          isCancelled: () => cancelled,
+          onProgress: (frac, label) => {
+            genFill.style.width = Math.round(frac * 100) + "%";
+            genLabel.textContent = label || "Generating on fal.ai…";
+          },
+        });
+        if (cancelled || outF.cancelled) {
+          genBar.hidden = true;
+          generating = false;
+          genCancelFn = null;
+          busy = false;
+          return addMessage("ai", "Stopped — that video was not kept. Ask again whenever you want it.");
+        }
+        genBar.hidden = true;
+        generating = false;
+        genCancelFn = null;
+        busy = false;
+        await finishFalVideo(outF, `powerplay-${slug(ask.topic)}-wan.mp4`, `Here is your fal.ai Wan video about **${ask.topic}**,`);
+        return;
+      } catch (err) {
+        falNote = err && err.message ? err.message : "fal.ai failed";
+      }
+    }
     const length = ask.seconds ? ` — about ${clock(ask.seconds)} long` : "";
     addMessage(
       "ai",
-      `Making a video about **${ask.topic}**${length}. I write the scenes, paint a picture for each shot, then animate and record them — the recording takes about as long as the video itself.`
+      `${falNote ? `(fal.ai couldn't: ${falNote} — using the built-in film maker.) ` : ""}Making a video about **${ask.topic}**${length}. I write the scenes, paint a picture for each shot, then animate and record them — the recording takes about as long as the video itself.`
     );
 
     let built;
@@ -2221,7 +2313,7 @@ Press play, or download it. ${
       const photo = attachedPhoto || (recent && recent.item);
       if (photo) {
         hideTyping();
-        startPhotoVideo(photo, secondsAsk(trimmed));
+        startPhotoVideo(photo, secondsAsk(trimmed), trimmed);
         return;
       }
     }
@@ -3295,7 +3387,9 @@ It is a ${plan.archetype.name} build because ${detect(trimmed) === GENERIC ? `${
     const el = $("#aiEngineLabel");
     const AI = window.PowerplayAI;
     if (!el || !AI) return;
-    el.textContent = "Real AI · " + (AI.ready() ? AI.label() : "free hosted AI");
+    el.textContent =
+      "Real AI · " + (AI.ready() ? AI.label() : "free hosted AI") +
+      (window.PowerplayFalVideo && window.PowerplayFalVideo.ready() ? " · fal.ai video" : "");
     const chip = $("#aiEngine");
     if (chip) chip.title = "Built by " + (AI.ready() ? AI.label() : "free hosted AI") + " — free, no key needed. Click to change it.";
   }
@@ -3308,6 +3402,7 @@ It is a ${plan.archetype.name} build because ${detect(trimmed) === GENERIC ? `${
     $("#aiKey").value = s.key;
     $("#aiModel").value = s.model;
     $("#aiBase").value = s.provider === "free" ? "" : s.baseUrl;
+    if ($("#falKey")) $("#falKey").value = window.PowerplayFalVideo ? window.PowerplayFalVideo.key() : "";
     syncAiRows();
     $("#aiState").textContent = AI.ready()
       ? "In use now: " + AI.label() + ". The free AI needs no key; a key of your own is optional and never leaves this browser."
@@ -3333,7 +3428,8 @@ It is a ${plan.archetype.name} build because ${detect(trimmed) === GENERIC ? `${
       provider: provider,
       key: $("#aiKey").value.trim(),
       model: $("#aiModel").value.trim() || preset.model || "",
-      baseUrl: provider === "custom" ? $("#aiBase").value.trim() : (preset.baseUrl || "")
+      baseUrl: provider === "custom" ? $("#aiBase").value.trim() : (preset.baseUrl || ""),
+      falKey: $("#falKey") ? $("#falKey").value.trim() : ""
     };
   }
 
@@ -3350,7 +3446,9 @@ It is a ${plan.archetype.name} build because ${detect(trimmed) === GENERIC ? `${
       syncAiRows();
     });
     $("#aiSave").addEventListener("click", () => {
-      window.PowerplayAI.saveSettings(readAiForm());
+      const form = readAiForm();
+      window.PowerplayAI.saveSettings(form);
+      if (window.PowerplayFalVideo) window.PowerplayFalVideo.saveKey(form.falKey || "");
       paintEngine();
       $("#aiState").textContent = window.PowerplayAI.ready()
         ? "Saved. " + window.PowerplayAI.label() + " builds from now on."

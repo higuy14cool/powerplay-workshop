@@ -1,6 +1,6 @@
 /* POWERPLAY Workshop service worker — makes the workshop installable and
    keeps the shell working offline. Games carry their own workers. */
-const CACHE = "powerplay-workshop-v62";
+const CACHE = "powerplay-workshop-v63";
 const SHELL = [
   "./",
   "./index.html",
@@ -23,6 +23,7 @@ const SHELL = [
   "./assets/architect-video.js",
   "./assets/architect-video-ai.js",
   "./assets/video-edit.js",
+  "./assets/fal-video.js",
   "./assets/video-edit-ai.js",
 ];
 
