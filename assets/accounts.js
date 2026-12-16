@@ -1092,9 +1092,20 @@
     if (!bundle || !Array.isArray(bundle.messages)) return false;
     const me = current();
     const incoming = new Map();
+    /* A chat made on the other device arrives with its first message, so membership
+       is checked against that arriving list too, not only against the list here. */
+    const arrives = new Map();
+    (Array.isArray(bundle.chats) ? bundle.chats : []).forEach((c) => {
+      if (c && c.id && Array.isArray(c.members)) arrives.set("chat:" + c.id, c.members);
+    });
+    const inArrivingChat = (scopeId) =>
+      !!me && arrives.has(scopeId) && arrives.get(scopeId).indexOf(me.id) >= 0;
     bundle.messages.forEach((m) => {
-      /* a worker's device keeps only the chats that worker may open */
-      if (!m || !m.id || !me || !canSeeScope(m.scope, me)) return;
+      /* A worker's device keeps only the chats that worker may open. A direct chat
+         has no place in the list until it has a message, so the first message of
+         a pair is allowed by participation, not by the list. */
+      if (!m || !m.id || !me) return;
+      if (!(canSeeScope(m.scope, me) || isParticipant(m.scope, me) || inArrivingChat(m.scope))) return;
       if (isAutoGreeting(m)) return; /* an old device may still offer it */
       if (isOldAnnouncement(m)) return; /* the announcements were restarted */
       incoming.set(m.id, m);

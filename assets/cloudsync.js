@@ -7,7 +7,12 @@
   const TOPIC = "powerplay-higuy14cool-workshop-sync-v1";
   /* A test or a second workshop can point at its own channel without touching
      anybody's real data: localStorage["powerplay.sync.topic"] = "another-topic". */
-  function base() {
+  /* ntfy.sh now refuses POSTs that carry a browser Origin (403 "blocked"), so the
+     sync runs over public ntfy mirrors as well: a write goes to every host that
+     takes it, and reads answer from whichever one replies first. */
+  const HOSTS = ["https://ntfy.envs.net", "https://ntfy.mzte.de", "https://ntfy.adminforge.de", "https://ntfy.sh"];
+
+  function topic() {
     let name = TOPIC;
     try {
       const custom = localStorage.getItem("powerplay.sync.topic");
@@ -21,12 +26,14 @@
         name += "-dev";
       }
     } catch (err) {}
-    return "https://ntfy.sh/" + name;
+    return name;
   }
+
+  const base = (host) => (host || HOSTS[0]) + "/" + topic();
   const STORE = "powerplay.cloud.v1";
   const PREFIX = "powerplay.";
   const LIMIT = 2600; // a relay message holds 4 KB; stay well under it
-  const POLL = 10000;
+  const POLL = 30000;
 
   /* Accounts travels as chats only: the people and their passcodes stay in the
      backup file, never on this channel. */
@@ -144,23 +151,22 @@
 
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-  async function post(message, title, tries = 2) {
-    for (let attempt = 0; attempt < tries; attempt++) {
-      try {
-        const res = await fetch(base(), {
-          method: "POST",
-          headers: { "Content-Type": "text/plain", Title: title || "POWERPLAY sync" },
-          body: message,
-        });
-        if (res.ok) return true;
-        /* the relay is busy: wait and try once more instead of losing the change */
-        if (res.status !== 429 && res.status < 500) return false;
-      } catch (err) {
-        /* offline: fall through to the retry */
-      }
-      await sleep(3000);
-    }
-    return false;
+  async function post(message, title) {
+    const post1 = (host) =>
+      fetch(base(host), {
+        method: "POST",
+        headers: { "Content-Type": "text/plain", Title: title || "POWERPLAY sync" },
+        body: message,
+      })
+        .then((res) => {
+          if (res.ok) return true;
+          throw new Error("relay refused " + res.status);
+        })
+        .catch(() => false);
+    /* every host at once: the first that takes it is enough, so a blocked or
+       busy relay never delays the message by seconds */
+    const results = await Promise.all(HOSTS.map(post1));
+    return results.some(Boolean);
   }
 
   const sent = {};
@@ -354,58 +360,131 @@
   let pausedUntil = 0;
   let backoff = 0;
 
-  async function pull() {
-    if (!signedIn()) return 0;
-    if (Date.now() < pausedUntil) return 0;
+  /* A row from a slow poll or from the live stream goes through the same door, so
+     a message lands once no matter which way it came. */
+  function ingest(rows) {
+    if (!rows || !rows.length) return 0;
     const db = read();
-    const since = db.since || "all";
-    let rows = [];
-    try {
-      const res = await fetch(base() + "/json?poll=1&since=" + encodeURIComponent(since), { cache: "no-store" });
-      if (res.status === 429) {
-        /* the free relay asks you to slow down now and then: wait, then catch up */
-        backoff = Math.min(backoff ? backoff * 2 : 30000, 120000);
-        pausedUntil = Date.now() + backoff;
-        return 0;
-      }
-      if (!res.ok) return 0;
-      backoff = 0;
-      pausedUntil = 0;
-      const text = await res.text();
-      rows = text
-        .split("\n")
-        .filter((line) => line.trim())
-        .map((line) => {
-          try {
-            return JSON.parse(line);
-          } catch (err) {
-            return null;
-          }
-        })
-        .filter(Boolean)
-        .filter((r) => r.event === "message");
-    } catch (err) {
-      return 0;
-    }
     let applied = 0;
-    let lastId = db.since && db.since !== "all" ? db.since : null;
+    const seen = Array.isArray(db.seen) ? db.seen.slice() : [];
+    const known = new Set(seen);
     rows.forEach((row) => {
-      if (row.id) lastId = row.id;
       let payload = null;
       try {
         payload = JSON.parse(String(row.message || ""));
       } catch (err) {
         return;
       }
+      /* the sender's own id is the same on every mirror; a mirror's message id is not */
+      const id = payload && payload.id ? String(payload.id) : row.id ? String(row.id) : "";
+      if (id && known.has(id)) return;
+      if (id) {
+        known.add(id);
+        seen.push(id);
+      }
       const whole = collect(payload);
       if (!whole) return;
       if (apply(whole)) applied++;
     });
-    if (rows.length && lastId) write({ since: lastId });
-    else if (rows.length) write({ since: "all" });
-    if (applied && window.PowerplaySync && window.PowerplaySync.flash) {
-      window.PowerplaySync.flash("Brought over from your other device");
+    if (applied) {
+      write({ sinceTime: Date.now(), seen: seen.slice(-300) });
+      if (window.PowerplaySync && window.PowerplaySync.flash) {
+        window.PowerplaySync.flash("Brought over from your other device");
+      }
     }
+    return applied;
+  }
+
+  /* ---------- live stream ---------- */
+  /* Pushing every 2.5 seconds made the free mirrors answer 429 and the messages
+     stopped arriving at all. A stream costs one connection and delivers the
+     moment the other device sends; it reconnects by itself when it drops. */
+  const streams = {};
+  function connect(host) {
+    if (!window.EventSource || streams[host]) return;
+    let es;
+    try {
+      es = new EventSource(base(host) + "/sse");
+    } catch (err) {
+      return;
+    }
+    streams[host] = es;
+    es.onmessage = (e) => {
+      let row = null;
+      try {
+        row = JSON.parse(e.data);
+      } catch (err) {
+        return;
+      }
+      if (row && row.event === "message") ingest([row]);
+    };
+    es.onerror = () => {
+      /* a mirror that refuses the stream (often 429) is retried in a while, not
+         instantly, so one busy host never becomes a stream of failing requests */
+      if (es.readyState === 2) {
+        try { es.close(); } catch (ignored) {}
+        delete streams[host];
+        setTimeout(() => {
+          if (signedIn() && !document.hidden) connect(host);
+        }, 20000 + Math.floor(Math.random() * 10000));
+      }
+    };
+  }
+
+  async function pull() {
+    if (!signedIn()) return 0;
+    if (Date.now() < pausedUntil) return 0;
+    const db = read();
+    /* Each mirror numbers its own messages differently, so a message id from one
+       host means nothing on another. A time watermark works on every host; the
+       two-second overlap covers a little clock skew, and ids already applied are
+       skipped in ingest. */
+    const sinceTime = Number(db.sinceTime || 0);
+    const since = sinceTime ? String(Math.max(0, Math.floor(sinceTime / 1000) - 2)) : "all";
+    const askedAt = Date.now();
+    const read1 = (host) =>
+      fetch(base(host) + "/json?poll=1&since=" + encodeURIComponent(since), { cache: "no-store" })
+        .then((res) => {
+          if (res.status === 429) return { busy: true, rows: [] };
+          if (!res.ok) return { rows: [] };
+          return res.text().then((text) => ({
+            rows: text
+              .split("\n")
+              .filter((line) => line.trim())
+              .map((line) => {
+                try {
+                  return JSON.parse(line);
+                } catch (err) {
+                  return null;
+                }
+              })
+              .filter(Boolean)
+              .filter((r) => r.event === "message"),
+          }));
+        })
+        .catch(() => ({ rows: [] }));
+    const answers = await Promise.all(HOSTS.map(read1));
+    const rows = [];
+    const got = new Set();
+    let anyBad = false;
+    answers.forEach((a) => {
+      if (a.busy) anyBad = true;
+      a.rows.forEach((row) => {
+        if (got.has(row.id)) return;
+        got.add(row.id);
+        rows.push(row);
+      });
+    });
+    if (anyBad && !rows.length) {
+      /* the free relays ask you to slow down now and then: wait, then catch up */
+      backoff = Math.min(backoff ? backoff * 2 : 30000, 120000);
+      pausedUntil = Date.now() + backoff;
+      return 0;
+    }
+    backoff = 0;
+    pausedUntil = 0;
+    const applied = ingest(rows);
+    if (applied) write({ sinceTime: Math.max(askedAt, sinceTime) });
     return applied;
   }
 
@@ -425,7 +504,7 @@
     pushTimers[key] = setTimeout(() => {
       pushTimers[key] = null;
       pushKey(key);
-    }, 2500);
+    }, 400);
   }
 
   function start() {
@@ -441,9 +520,19 @@
     const tick = () => {
       if (!document.hidden) pull();
     };
+    /* the stream carries new messages; the poll only fills gaps after a reconnect */
     pollTimer = setInterval(tick, POLL);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) pull();
+    });
+    connect(HOSTS[0]);
+    connect(HOSTS[2]);
+    // the tablet sleeping closes the streams: re-open them when it wakes
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        connect(HOSTS[0]);
+        connect(HOSTS[2]);
+      }
     });
     setTimeout(tick, 1200);
   }
