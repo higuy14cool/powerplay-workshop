@@ -522,17 +522,14 @@
     };
     /* the stream carries new messages; the poll only fills gaps after a reconnect */
     pollTimer = setInterval(tick, POLL);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) pull();
-    });
     connect(HOSTS[0]);
     connect(HOSTS[2]);
     // the tablet sleeping closes the streams: re-open them when it wakes
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) {
-        connect(HOSTS[0]);
-        connect(HOSTS[2]);
-      }
+      if (document.hidden) return;
+      pull();
+      connect(HOSTS[0]);
+      connect(HOSTS[2]);
     });
     setTimeout(tick, 1200);
   }
