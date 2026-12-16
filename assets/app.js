@@ -756,6 +756,7 @@
         colors: ["#b8ff3d", "#2dd4ef"],
       },
     };
+    if (window.PowerplayGameCover) window.PowerplayGameCover.ensure(game);
     state.games.unshift(game);
     saveGames();
     const A = window.PowerplayAccounts;
@@ -937,6 +938,7 @@
         colors: palettes[Math.floor(Math.random() * palettes.length)],
       },
     };
+    if (window.PowerplayGameCover) window.PowerplayGameCover.ensure(game);
     state.games.unshift(game);
     saveGames();
     const Acct = window.PowerplayAccounts;
@@ -1005,6 +1007,14 @@
   function init() {
     const saved = loadGames();
     state.games = saved || SEED_GAMES.map((g) => ({ ...g }));
+    // A game with no picture gets one automatically, so no card is ever just a blank wash.
+    if (window.PowerplayGameCover) {
+      let pictured = false;
+      state.games.forEach((g) => {
+        if (window.PowerplayGameCover.ensure(g)) pictured = true;
+      });
+      if (pictured) saveGames();
+    }
     // Shipped genre labels come from the seed, so a saved copy picks up data changes.
     if (saved) {
       let changed = false;

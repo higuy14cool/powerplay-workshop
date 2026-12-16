@@ -678,6 +678,20 @@
     return custom;
   }
 
+  /* Older custom games were saved with no cover at all; give them the same
+     automatic picture the rest of the library gets. */
+  if (window.PowerplayGameCover && custom.length) {
+    let fixed = false;
+    custom.forEach((g) => {
+      if (window.PowerplayGameCover.ensure(g)) fixed = true;
+    });
+    if (fixed) {
+      try {
+        localStorage.setItem(KEY + ".games", JSON.stringify(custom));
+      } catch (err) {}
+    }
+  }
+
   function allGames() {
     // the workshop library is the single source of truth, so anything the
     // website saved is also assignable in the app
@@ -705,6 +719,7 @@
       url: "",
       createdBy: state.currentUserId,
     };
+    if (window.PowerplayGameCover) window.PowerplayGameCover.ensure(game);
     custom.unshift(game);
     persistGames();
     save();
