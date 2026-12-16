@@ -13,6 +13,11 @@
   const TOPIC = "powerplay-higuy14cool-workshop-people-v2";
   const SHAPE = "powerplay-people";
 
+  /* ntfy.sh started refusing POSTs that carry a browser Origin (403 "blocked"),
+     so the list is kept on public ntfy mirrors as well and read back from
+     whichever one answers. */
+  const HOSTS = ["https://ntfy.sh", "https://ntfy.envs.net", "https://ntfy.mzte.de"];
+
   /* A test or a second workshop can point the board somewhere else. */
   function topic() {
     try {
@@ -22,7 +27,7 @@
     return TOPIC;
   }
 
-  const base = () => "https://ntfy.sh/" + topic();
+  const base = (host) => (host || HOSTS[0]) + "/" + topic();
 
   async function hash(name, pass) {
     if (!window.crypto || !window.crypto.subtle) return null;
@@ -62,12 +67,23 @@
       }
       if (!rows.length) return false;
       const body = JSON.stringify({ v: 1, shape: SHAPE, at: new Date().toISOString(), people: rows });
-      const res = await fetch(base(), {
-        method: "POST",
-        headers: { "Content-Type": "text/plain", Title: "POWERPLAY people", Tags: "video_game" },
-        body,
-      });
-      return res.ok;
+      /* Every mirror, not just the first: one host being blocked or down must
+         not stop a new worker from being able to sign in. */
+      const results = await Promise.all(
+        HOSTS.map(async (host) => {
+          try {
+            const res = await fetch(base(host), {
+              method: "POST",
+              headers: { "Content-Type": "text/plain", Title: "POWERPLAY people", Tags: "video_game" },
+              body,
+            });
+            return res.ok;
+          } catch (err) {
+            return false;
+          }
+        })
+      );
+      return results.some(Boolean);
     } catch (err) {
       return false;
     }
@@ -85,9 +101,9 @@
     }
   }
 
-  async function people() {
+  async function readHost(host) {
     try {
-      const res = await fetch(base() + "/json?poll=1&since=all", { cache: "no-store" });
+      const res = await fetch(base(host) + "/json?poll=1&since=all", { cache: "no-store" });
       if (!res.ok) return null;
       const text = await res.text();
       let latest = null;
@@ -107,6 +123,18 @@
     } catch (err) {
       return null;
     }
+  }
+
+  /* The newest list any mirror still holds. All mirrors get the same body, so
+     the newest "at" is the whole truth; an older copy never wins. */
+  async function people() {
+    const found = await Promise.all(HOSTS.map(readHost));
+    let best = null;
+    found.forEach((data) => {
+      if (!data) return;
+      if (!best || !best.at || (data.at && Date.parse(data.at) > Date.parse(best.at))) best = data;
+    });
+    return best;
   }
 
   window.PowerplayBoard = { TOPIC, topic, hash, publish, people };

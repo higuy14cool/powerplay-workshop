@@ -1064,9 +1064,12 @@
   }
 
   /* Which people would disappear if this browser's data went away. */
-  function renderAccountsState() {
+  let accountsStateRun = 0;
+
+  async function renderAccountsState() {
     const line = $("#accountsState");
     if (!line) return;
+    const run = ++accountsStateRun;
     const shared = new Set(
       ((window.PowerplaySharedAccounts && window.PowerplaySharedAccounts.users) || [])
         .map((u) => String(u.username || "").trim().toLowerCase())
@@ -1075,20 +1078,57 @@
     (window.PowerplayPublishedUsers || []).forEach((name) =>
       shared.add(String(name || "").trim().toLowerCase())
     );
+    /* The people board signs a worker in on any computer without a GitHub
+       backup, so somebody it already carries is not stuck in this browser. */
+    let onBoard = new Set();
+    const board = window.PowerplayBoard;
+    if (board && board.people) {
+      /* A fresh person is published in the background, so the board can lag a
+         second or two behind the click; poll briefly before calling them stuck. */
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const data = await board.people();
+          if (data) onBoard = new Set(data.people.map((p) => String(p.username || "").trim().toLowerCase()));
+        } catch (err) {}
+        if (run !== accountsStateRun) return;
+        const users = A.users().filter((u) => !shared.has(String(u.username || "").trim().toLowerCase()));
+        if (!users.length || users.every((u) => onBoard.has(String(u.username || "").trim().toLowerCase()))) break;
+        if (attempt < 3) await new Promise((r) => setTimeout(r, 900));
+      }
+      if (run !== accountsStateRun) return;
+    }
+    if (run !== accountsStateRun) return;
+
     const users = A.users();
     const local = users.filter((u) => !shared.has(String(u.username || "").trim().toLowerCase()));
+    const boardOnly = local.filter((u) => onBoard.has(String(u.username || "").trim().toLowerCase()));
+    const stuck = local.filter((u) => !onBoard.has(String(u.username || "").trim().toLowerCase()));
+
     if (!local.length) {
       line.textContent = `All ${users.length} ${users.length === 1 ? "person is" : "people are"} published with the site, so an uninstall changes nothing.`;
       return;
     }
-    const names = local.map((u) => u.username).join(", ");
     const sync = (window.PowerplayAutoSave && window.PowerplayAutoSave.status && window.PowerplayAutoSave.status()) || {};
+    const boardNote = boardOnly.length
+      ? `${boardOnly.map((u) => u.username).join(", ")} ${boardOnly.length === 1 ? "is" : "are"} shared through the people board, so ${boardOnly.length === 1 ? "this person" : "these people"} can sign in on any computer already. ` +
+        (sync.token && sync.repo
+          ? "GitHub backup is also on, so it sticks permanently. "
+          : "Turn on GitHub backup to keep a permanent copy that survives an uninstall everywhere. ")
+      : "";
+    if (!stuck.length) {
+      line.textContent = boardNote.trim();
+      return;
+    }
+    const names = stuck.map((u) => u.username).join(", ");
     if (sync.token && sync.repo) {
-      line.textContent = `${names} ${local.length === 1 ? "is" : "are"} being published to GitHub now — a few seconds and ${local.length === 1 ? "this person" : "these people"} can sign in on any computer.`;
+      line.textContent =
+        boardNote +
+        `${names} ${stuck.length === 1 ? "is" : "are"} being published to GitHub now — a few seconds and ${stuck.length === 1 ? "this person" : "these people"} can sign in on any computer.`;
       return;
     }
     line.textContent =
-      `Saved in this browser only — ${names} ${local.length === 1 ? "is" : "are"} not published, so signing in on another computer fails. ` +
+      boardNote +
+      `Saved in this browser only — ${names} ${stuck.length === 1 ? "is" : "are"} not published, so signing in on another computer fails. ` +
       "Press the GitHub chip at the top and turn on backup to publish them.";
   }
 
@@ -1154,6 +1194,7 @@
     renderBoard();
     fillAssignForm();
     renderChat();
+    renderAccountsState();
     toast(`${res.user.username} added as ${A.ROLE_LABEL[res.user.role]}`, "ok");
   }
 
