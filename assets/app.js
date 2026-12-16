@@ -784,6 +784,15 @@
     if (!saved) return;
     const openId = state.activeGame && !$("#gameModal").hidden ? state.activeGame.id : null;
     state.games = saved;
+    // A game that arrived without a picture (synced from another device, or an
+    // older save) gets one now, so the library is never left with blank cards.
+    if (window.PowerplayGameCover) {
+      let pictured = false;
+      state.games.forEach((g) => {
+        if (window.PowerplayGameCover.ensure(g)) pictured = true;
+      });
+      if (pictured) saveGames();
+    }
     renderLibrary();
     if (openId && state.games.some((g) => g.id === openId)) openGame(openId);
   }

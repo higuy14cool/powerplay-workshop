@@ -12,6 +12,20 @@
 
   const TYPES = ["grid", "speed", "blocks", "orbits", "waves", "tiles"];
 
+  /* Real screenshots of games whose site is live and playable, keyed by game
+     id. Generated artwork is only a fallback for everything else. */
+  const SHOTS = {
+    "game-mxnenx2t": "assets/covers/knightfall.jpg",
+    "game-mxjqwtmr": "assets/covers/newmetropolis.jpg",
+    "game-mxdgr3az": "assets/covers/matchday.jpg",
+    "game-mx6clb7d": "assets/covers/prokick-career.jpg",
+    "game-mwzgddz9": "assets/covers/matchday-live.jpg",
+  };
+
+  function isGenerated(image) {
+    return typeof image === "string" && image.indexOf("data:image/svg+xml") === 0;
+  }
+
   function hashString(str) {
     let h = 2166136261;
     for (let i = 0; i < str.length; i++) {
@@ -127,7 +141,14 @@
 
   /* Adds the generated picture to a game that has none; returns true when changed. */
   function ensure(game) {
-    if (!game || hasPicture(game)) return false;
+    if (!game) return false;
+    const shot = SHOTS[String(game.id || "")];
+    if (shot && (!game.cover || !game.cover.image || isGenerated(game.cover.image))) {
+      game.cover = game.cover && typeof game.cover === "object" ? game.cover : {};
+      game.cover.image = shot;
+      return true;
+    }
+    if (hasPicture(game)) return false;
     game.cover = game.cover && typeof game.cover === "object" ? game.cover : {};
     if (!Array.isArray(game.cover.colors) || game.cover.colors.length < 2) {
       game.cover.colors = ["#b8ff3d", "#2dd4ef"];
@@ -139,5 +160,5 @@
     return true;
   }
 
-  window.PowerplayGameCover = { picture, ensure, hasPicture, TYPES };
+  window.PowerplayGameCover = { picture, ensure, hasPicture, TYPES, SHOTS };
 })();
