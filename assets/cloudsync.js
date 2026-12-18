@@ -267,9 +267,16 @@
     const out = a.slice();
     const known = new Set(a.map((g) => g && g.id));
     b.forEach((g) => {
-      if (g && g.id && !known.has(g.id)) {
+      if (!g || !g.id) return;
+      if (!known.has(g.id)) {
         out.push(g);
         known.add(g.id);
+        return;
+      }
+      /* an edited title or pitch on another device wins over the older copy */
+      const here = out.find((x) => x && x.id === g.id);
+      if (here && (g.updatedAt || 0) > (here.updatedAt || 0)) {
+        out[out.indexOf(here)] = g;
       }
     });
     return JSON.stringify(out);

@@ -662,6 +662,7 @@
     $("#gameModalTitle").textContent = game.title;
     $("#gameModalTag").textContent = `// ${game.genre.toLowerCase()} · ${game.status.toLowerCase()}`;
     $("#gameModalDesc").textContent = game.pitch || "No pitch yet.";
+    $("#gameModalDesc").hidden = false;
     $("#gameModalMeta").innerHTML = `
       <div class="meta-cell"><span>plays</span><b>${(game.plays || 0).toLocaleString("en-US")}</b></div>
       <div class="meta-cell"><span>hours</span><b>${(game.hours || 0).toFixed(1)}</b></div>
@@ -695,6 +696,10 @@
       statusSel.disabled = locked;
       if (label) label.hidden = locked;
     }
+    const detailsForm = $("#gameDetailsForm");
+    if (detailsForm) detailsForm.hidden = true;
+    const detailsBtn = $("#editDetailsBtn");
+    if (detailsBtn) detailsBtn.hidden = !mayCreateGames();
     $("#editGameBtn").hidden = false;
     $("#revertGameBtn").hidden = !game.build;
     $("#deleteGameBtn").hidden = false;
@@ -942,6 +947,7 @@
       plays: 0,
       hours: 0,
       updated: "just now",
+      updatedAt: Date.now(),
       cover: {
         type: types[Math.floor(Math.random() * types.length)],
         colors: palettes[Math.floor(Math.random() * palettes.length)],
@@ -955,6 +961,56 @@
     renderLibrary();
     closeModal("add");
     toast(`“${game.title}” added to your library.`);
+  }
+
+  /* ---------- edit a game's title and hook ---------- */
+  function handleDetailsEdit() {
+    const game = state.activeGame;
+    const form = $("#gameDetailsForm");
+    if (!game || !form) return;
+    form.elements.title.value = game.title;
+    form.elements.desc.value = game.pitch === "Fresh from the workshop floor." ? "" : game.pitch || "";
+    $("#gameModalDesc").hidden = true;
+    form.hidden = false;
+    form.elements.title.focus();
+  }
+
+  function closeDetailsEdit() {
+    const form = $("#gameDetailsForm");
+    if (form) form.hidden = true;
+    const desc = $("#gameModalDesc");
+    if (desc) desc.hidden = false;
+  }
+
+  function handleDetailsSubmit(e) {
+    e.preventDefault();
+    const game = state.activeGame;
+    if (!game) return;
+    if (!mayCreateGames()) {
+      toast("Only admins and quarter admins can edit a game.", "err");
+      closeDetailsEdit();
+      return;
+    }
+    const form = e.currentTarget;
+    const title = String(form.elements.title.value || "").trim();
+    if (!title) {
+      toast("Give the game a title.", "err");
+      return;
+    }
+    if (state.games.some((g) => g.id !== game.id && g.title.toLowerCase() === title.toLowerCase())) {
+      toast("A game with that title is already in your library.", "err");
+      return;
+    }
+    const pitch = String(form.elements.desc.value || "").trim().slice(0, 140);
+    game.title = title;
+    game.pitch = pitch;
+    game.updated = "just now";
+    game.updatedAt = Date.now();
+    saveGames();
+    renderLibrary();
+    closeDetailsEdit();
+    openGame(game.id);
+    toast(`“${game.title}” updated.`);
   }
 
   const STATUSES = ["In progress", "Prototype", "Released"];
@@ -972,6 +1028,7 @@
     if (!game || STATUSES.indexOf(status) < 0 || game.status === status) return;
     game.status = status;
     game.updated = "just now";
+    game.updatedAt = Date.now();
     saveGames();
     renderLibrary();
     $("#gameModalTag").textContent = `// ${game.genre.toLowerCase()} · ${game.status.toLowerCase()}`;
@@ -1098,6 +1155,12 @@
     $("#deleteGameBtn").addEventListener("click", handleDelete);
     const statusSel = $("#gameStatusSel");
     if (statusSel) statusSel.addEventListener("change", handleStatusChange);
+    const detailsBtn = $("#editDetailsBtn");
+    if (detailsBtn) detailsBtn.addEventListener("click", handleDetailsEdit);
+    const detailsForm = $("#gameDetailsForm");
+    if (detailsForm) detailsForm.addEventListener("submit", handleDetailsSubmit);
+    const detailsCancel = $("#gameDetailsCancel");
+    if (detailsCancel) detailsCancel.addEventListener("click", closeDetailsEdit);
     $("#editGameBtn").addEventListener("click", () => {
       const game = state.activeGame;
       closeModal("game");
